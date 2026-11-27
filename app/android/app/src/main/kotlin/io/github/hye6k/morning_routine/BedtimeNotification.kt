@@ -60,7 +60,7 @@ internal fun Notification.Builder.setBedtimeCard(
         if (now >= wakeAt) {
             setViewVisibility(R.id.bedtime_footer, View.GONE)
         } else {
-            setTextViewText(R.id.bedtime_footer, wakeClockLabel(wake))
+            setTextViewText(R.id.bedtime_footer, "${wakeClockLabel(wake)}에 일어나요")
         }
     }
     val summary = RemoteViews(context.packageName, R.layout.notification_bedtime_collapsed).apply {

@@ -13,11 +13,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.Typeface
 import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.net.Uri
@@ -507,32 +502,6 @@ internal class MorningPlatform(private val activity: Activity, messenger: Binary
     }
 }
 
-private fun bedtimeArtwork(): Bitmap {
-    val bitmap = Bitmap.createBitmap(800, 280, Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(bitmap)
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    val background = Color.rgb(27, 37, 66)
-    canvas.drawColor(background)
-    val x = 649f
-    val y = 152f
-    val radius = 78f
-    paint.color = Color.rgb(255, 220, 140)
-    canvas.drawCircle(x, y, radius, paint)
-    paint.color = background
-    canvas.drawCircle(x + radius * 0.46f, y - radius * 0.38f, radius * 0.86f, paint)
-    paint.color = Color.rgb(255, 220, 140)
-    canvas.drawCircle(x + radius * 0.9f, y - radius * 0.65f, radius * 0.09f, paint)
-    canvas.drawCircle(x + radius * 1.35f, y - radius * 0.14f, radius * 0.06f, paint)
-    paint.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-    paint.textSize = 29f
-    canvas.drawText("지금 누우면 기상까지", 42f, 105f, paint)
-    paint.typeface = Typeface.create("sans-serif", Typeface.BOLD)
-    paint.textSize = 62f
-    paint.color = Color.WHITE
-    canvas.drawText("7시간 30분", 42f, 185f, paint)
-    return bitmap
-}
-
 private const val BEDTIME_PREVIEW_ID = 4822
 private const val CONFIRM_BEDTIME_PREVIEW = "io.github.hye6k.morning_routine.CONFIRM_BEDTIME_PREVIEW"
 
@@ -569,18 +538,12 @@ private fun showBedtimePreview(context: Context): String {
         Intent(context, BedtimePreviewReceiver::class.java).setAction(CONFIRM_BEDTIME_PREVIEW),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
-    val body = "기상까지 7시간 30분 · 내일 오전 7:00"
+    val now = System.currentTimeMillis()
     manager.cancel(BEDTIME_PREVIEW_ID)
     manager.notify(
         BEDTIME_PREVIEW_ID,
         builder.setSmallIcon(R.drawable.ic_routine_notification)
-            .setContentTitle("이제 슬슬 잘 시간이에요")
-            .setContentText(body)
-            .setStyle(
-                Notification.BigPictureStyle()
-                    .bigPicture(bedtimeArtwork())
-                    .setSummaryText("내일 오전 7:00 기상")
-            )
+            .setBedtimeCard(context, now, now + 15 * BEDTIME_MINUTE, now + 495 * BEDTIME_MINUTE)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setOngoing(true)
             .addAction(Notification.Action.Builder(

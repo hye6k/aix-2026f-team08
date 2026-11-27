@@ -20,7 +20,7 @@ internal class BedtimeReminders(private val context: Context) {
     private val alarms = context.getSystemService(AlarmManager::class.java)
     private val notifications = context.getSystemService(NotificationManager::class.java)
 
-    private data class Reminder(val at: Long, val wakeAt: Long, val name: String)
+    private data class Reminder(val at: Long, val wakeAt: Long)
 
     fun configure(config: String) {
         val changed = prefs.getString("config", null) != config
@@ -63,7 +63,9 @@ internal class BedtimeReminders(private val context: Context) {
 
     fun refresh(scheduleChanged: Boolean = false) {
         val alarm = operation(TICK, CARD)
+        val update = operation(UPDATE, CARD + 2)
         alarms.cancel(alarm)
+        alarms.cancel(update)
         val config = JSONObject(prefs.getString("config", "{}") ?: "{}")
         val routes = config.optJSONArray("routes") ?: JSONArray()
         if (!config.optBoolean("enabled") || routes.length() == 0) {
@@ -94,10 +96,10 @@ internal class BedtimeReminders(private val context: Context) {
                 val bedtime = wakeAt - goal
                 var at = bedtime - lead
                 while (at < bedtime) {
-                    reminders.add(Reminder(at, wakeAt, route.getString("name")))
+                    reminders.add(Reminder(at, wakeAt))
                     at += 30 * MINUTE
                 }
-                reminders.add(Reminder(bedtime, wakeAt, route.getString("name")))
+                reminders.add(Reminder(bedtime, wakeAt))
             }
         }
         val active = prefs.getLong("active", 0)
@@ -111,16 +113,31 @@ internal class BedtimeReminders(private val context: Context) {
         val due = current ?: if (prefs.getLong("active", 0) == 0L) {
             reminders.filter { it.at <= now && it.wakeAt > now }.maxByOrNull { it.at }
         } else null
-        if (due != null && (prefs.getLong("active", 0) != due.wakeAt ||
-                prefs.getLong("postedAt", 0) != due.at ||
-                notifications.activeNotifications.none { it.id == CARD })
-        ) {
-            if (show(due, now)) {
-                prefs.edit().putLong("active", due.wakeAt).putLong("postedAt", due.at).apply()
+        if (due != null) {
+            val activeCard = notifications.activeNotifications.any { it.id == CARD }
+            val newReminder = !activeCard || prefs.getLong("active", 0) != due.wakeAt ||
+                prefs.getLong("postedAt", 0) != due.at
+            val displayMinute = minOf(now, due.wakeAt) / MINUTE
+            if ((newReminder || prefs.getLong("displayMinute", -1) != displayMinute) &&
+                show(due, now, due.wakeAt - goal, silent = !newReminder)
+            ) {
+                prefs.edit().putLong("active", due.wakeAt).putLong("postedAt", due.at)
+                    .putLong("displayMinute", displayMinute).apply()
             }
         }
 
-        val next = reminders.filter { it.at > now }.minOfOrNull { it.at } ?: return
+        val nextReminder = reminders.filter { it.at > now }.minOfOrNull { it.at }
+        val nextUpdate = due?.wakeAt?.takeIf { it > now && prefs.getLong("active", 0) == it }
+            ?.let { minOf((now / MINUTE + 1) * MINUTE, it) }
+        // Refresh the displayed minutes without waking the device.
+        if (nextUpdate != null) {
+            try {
+                alarms.setExact(AlarmManager.RTC, nextUpdate, update)
+            } catch (_: SecurityException) {
+                alarms.set(AlarmManager.RTC, nextUpdate, update)
+            }
+        }
+        val next = nextReminder ?: return
         if (Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms()) {
             try {
                 alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, alarm)
@@ -132,7 +149,7 @@ internal class BedtimeReminders(private val context: Context) {
         alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, alarm)
     }
 
-    private fun show(reminder: Reminder, now: Long): Boolean {
+    private fun show(reminder: Reminder, now: Long, bedtime: Long, silent: Boolean): Boolean {
         if (Build.VERSION.SDK_INT >= 33 &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return false
@@ -148,13 +165,6 @@ internal class BedtimeReminders(private val context: Context) {
             Notification.Builder(context).setPriority(Notification.PRIORITY_HIGH)
                 .setDefaults(Notification.DEFAULT_SOUND)
         }
-        val wake = android.text.format.DateFormat.getTimeFormat(context)
-            .format(java.util.Date(reminder.wakeAt))
-        val body = if (now < reminder.wakeAt) {
-            "$wake 기상 예정 · 일어나면 기상을 확인해 주세요."
-        } else {
-            "$wake 기상 예정이었어요 · 일어났다면 기상을 확인해 주세요."
-        }
         val open = PendingIntent.getActivity(
             context, CARD,
             Intent(context, MainActivity::class.java)
@@ -165,9 +175,8 @@ internal class BedtimeReminders(private val context: Context) {
         notifications.notify(
             CARD,
             builder.setSmallIcon(R.drawable.ic_routine_notification)
-                .setContentTitle(reminder.name + " · 취침 안내")
-                .setContentText(body)
-                .setStyle(Notification.BigTextStyle().bigText(body))
+                .setBedtimeCard(context, now, bedtime, reminder.wakeAt)
+                .setOnlyAlertOnce(silent)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setOngoing(true)
                 .setShowWhen(false)
@@ -184,10 +193,11 @@ internal class BedtimeReminders(private val context: Context) {
 
     companion object {
         const val TICK = "io.github.hye6k.morning_routine.BEDTIME_TICK"
+        private const val UPDATE = "io.github.hye6k.morning_routine.BEDTIME_UPDATE"
         const val CONFIRM = "io.github.hye6k.morning_routine.BEDTIME_CONFIRM"
         private const val CARD = 4823
         private const val CHANNEL = "bedtime_reminder"
-        private const val MINUTE = 60_000L
+        private const val MINUTE = BEDTIME_MINUTE
     }
 }
 

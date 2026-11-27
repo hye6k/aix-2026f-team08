@@ -54,18 +54,13 @@ internal fun Notification.Builder.setBedtimeCard(
             detail = "$wakeLabel 예정"
         }
     }
-    val footer = when {
-        now < bedtime -> wakeLabel
-        now < wakeAt -> "잘 수 있어요"
-        else -> null
-    }
     val card = RemoteViews(context.packageName, R.layout.notification_bedtime_expanded).apply {
         setTextViewText(R.id.bedtime_heading, heading)
         setTextViewText(R.id.bedtime_message, message)
-        if (footer == null) {
+        if (now >= wakeAt) {
             setViewVisibility(R.id.bedtime_footer, View.GONE)
         } else {
-            setTextViewText(R.id.bedtime_footer, footer)
+            setTextViewText(R.id.bedtime_footer, wakeClockLabel(wake))
         }
     }
     val summary = RemoteViews(context.packageName, R.layout.notification_bedtime_collapsed).apply {
@@ -77,6 +72,23 @@ internal fun Notification.Builder.setBedtimeCard(
         .setCustomContentView(summary)
         .setCustomBigContentView(card)
         .setStyle(Notification.DecoratedCustomViewStyle())
+}
+
+private fun wakeClockLabel(wake: Calendar): String {
+    val hour = wake.get(Calendar.HOUR_OF_DAY)
+    val minute = wake.get(Calendar.MINUTE)
+    val period = when (hour) {
+        in 0..5 -> "새벽"
+        in 6..9 -> "아침"
+        in 10..11 -> "오전"
+        12 -> "점심"
+        in 13..17 -> "오후"
+        in 18..20 -> "저녁"
+        else -> "밤"
+    }
+    val clockHour = if (hour % 12 == 0) 12 else hour % 12
+    val clockMinute = if (minute == 0) "" else " ${minute}분"
+    return "$period ${clockHour}시$clockMinute"
 }
 
 private fun durationLabel(minutes: Long): String {

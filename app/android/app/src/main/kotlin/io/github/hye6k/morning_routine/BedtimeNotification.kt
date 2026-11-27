@@ -27,7 +27,8 @@ internal fun Notification.Builder.setBedtimeCard(
         wake.isSameDay(tomorrow) -> "내일"
         else -> DateFormat.getDateFormat(context).format(Date(wakeAt))
     }
-    val wakeLabel = "$date ${DateFormat.getTimeFormat(context).format(Date(wakeAt))} 기상"
+    val meridiem = if (wake.get(Calendar.AM_PM) == Calendar.AM) "오전" else "오후"
+    val wakeLabel = "$date $meridiem ${clockTimeLabel(wake)}"
     val heading: String
     val message: String
     val title: String
@@ -38,20 +39,20 @@ internal fun Notification.Builder.setBedtimeCard(
             heading = "수면 목표를 채우려면"
             message = "${durationLabel(minutes)} 안에 자요"
             title = message
-            detail = wakeLabel
+            detail = "${wakeLabel}에 일어나요"
         }
         now < wakeAt -> {
             val minutes = (wakeAt - now) / BEDTIME_MINUTE
             heading = "지금 자면"
             message = if (minutes > 0) durationLabel(minutes) else "1분 미만"
             title = "지금 자면 $message"
-            detail = wakeLabel
+            detail = "${wakeLabel}에 일어나요"
         }
         else -> {
-            heading = wakeLabel
+            heading = "$wakeLabel 기상 예정"
             message = "일어났다면 기상을 확인해 주세요"
             title = "기상을 확인해 주세요"
-            detail = "$wakeLabel 예정"
+            detail = "${wakeLabel}에 일어날 예정이었어요"
         }
     }
     val card = RemoteViews(context.packageName, R.layout.notification_bedtime_expanded).apply {
@@ -76,7 +77,6 @@ internal fun Notification.Builder.setBedtimeCard(
 
 private fun wakeClockLabel(wake: Calendar): String {
     val hour = wake.get(Calendar.HOUR_OF_DAY)
-    val minute = wake.get(Calendar.MINUTE)
     val period = when (hour) {
         in 0..5 -> "새벽"
         in 6..9 -> "아침"
@@ -86,9 +86,15 @@ private fun wakeClockLabel(wake: Calendar): String {
         in 18..20 -> "저녁"
         else -> "밤"
     }
-    val clockHour = if (hour % 12 == 0) 12 else hour % 12
+    return "$period ${clockTimeLabel(wake)}"
+}
+
+private fun clockTimeLabel(wake: Calendar): String {
+    val hour = wake.get(Calendar.HOUR)
+    val minute = wake.get(Calendar.MINUTE)
+    val clockHour = if (hour == 0) 12 else hour
     val clockMinute = if (minute == 0) "" else " ${minute}분"
-    return "$period ${clockHour}시$clockMinute"
+    return "${clockHour}시$clockMinute"
 }
 
 private fun durationLabel(minutes: Long): String {

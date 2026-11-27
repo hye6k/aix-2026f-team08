@@ -172,22 +172,21 @@ internal class BedtimeReminders(private val context: Context) {
                 .putExtra("open_routine_summary", true),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        notifications.notify(
-            CARD,
-            builder.setSmallIcon(R.drawable.ic_routine_notification)
-                .setBedtimeCard(context, now, bedtime, reminder.wakeAt)
-                .setOnlyAlertOnce(silent)
-                .setVisibility(Notification.VISIBILITY_PUBLIC)
-                .setOngoing(true)
-                .setShowWhen(false)
-                .setContentIntent(open)
-                .addAction(Notification.Action.Builder(
-                    android.graphics.drawable.Icon.createWithResource(context, android.R.drawable.ic_menu_today),
-                    "기상 확인",
-                    operation(CONFIRM, CARD + 1, reminder.wakeAt)
-                ).build())
-                .build()
-        )
+        builder.setSmallIcon(R.drawable.ic_routine_notification)
+            .setBedtimeCard(context, now, bedtime, reminder.wakeAt)
+            .setOnlyAlertOnce(silent)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setOngoing(true)
+            .setShowWhen(false)
+            .setContentIntent(open)
+        if (now >= reminder.wakeAt) {
+            builder.addAction(Notification.Action.Builder(
+                android.graphics.drawable.Icon.createWithResource(context, android.R.drawable.ic_menu_today),
+                "기상 확인",
+                operation(CONFIRM, CARD + 1, reminder.wakeAt)
+            ).build())
+        }
+        notifications.notify(CARD, builder.build())
         return true
     }
 

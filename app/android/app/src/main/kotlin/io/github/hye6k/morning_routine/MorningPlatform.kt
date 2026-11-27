@@ -533,11 +533,6 @@ private fun showBedtimePreview(context: Context): String {
     val pending = PendingIntent.getActivity(
         context, BEDTIME_PREVIEW_ID, launch, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
-    val confirm = PendingIntent.getBroadcast(
-        context, BEDTIME_PREVIEW_ID,
-        Intent(context, BedtimePreviewReceiver::class.java).setAction(CONFIRM_BEDTIME_PREVIEW),
-        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-    )
     val now = System.currentTimeMillis()
     manager.cancel(BEDTIME_PREVIEW_ID)
     manager.notify(
@@ -545,12 +540,6 @@ private fun showBedtimePreview(context: Context): String {
         builder.setSmallIcon(R.drawable.ic_routine_notification)
             .setBedtimeCard(context, now, now + 15 * BEDTIME_MINUTE, now + 495 * BEDTIME_MINUTE)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
-            .setOngoing(true)
-            .addAction(Notification.Action.Builder(
-                android.graphics.drawable.Icon.createWithResource(context, R.drawable.ic_routine_notification),
-                "기상 확인",
-                confirm
-            ).build())
             .setShowWhen(false)
             .setContentIntent(pending)
             .build()

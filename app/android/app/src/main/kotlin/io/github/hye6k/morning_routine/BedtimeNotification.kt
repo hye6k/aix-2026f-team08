@@ -15,6 +15,7 @@ internal fun Notification.Builder.setBedtimeCard(
     now: Long,
     bedtime: Long,
     wakeAt: Long,
+    sleeping: Boolean = false,
 ): Notification.Builder {
     val wake = Calendar.getInstance().apply { timeInMillis = wakeAt }
     val today = Calendar.getInstance().apply { timeInMillis = now }
@@ -34,6 +35,12 @@ internal fun Notification.Builder.setBedtimeCard(
     val title: String
     val detail: String
     when {
+        sleeping -> {
+            heading = ""
+            message = "${wakeClockLabel(wake)}에 일어나요"
+            title = "${wakeLabel}에 일어나요"
+            detail = ""
+        }
         now < bedtime -> {
             val minutes = (bedtime - now + BEDTIME_MINUTE - 1) / BEDTIME_MINUTE
             heading = "수면 목표를 채우려면"
@@ -56,9 +63,10 @@ internal fun Notification.Builder.setBedtimeCard(
         }
     }
     val card = RemoteViews(context.packageName, R.layout.notification_bedtime_expanded).apply {
+        if (sleeping) setViewVisibility(R.id.bedtime_heading, View.GONE)
         setTextViewText(R.id.bedtime_heading, heading)
         setTextViewText(R.id.bedtime_message, message)
-        if (now >= wakeAt) {
+        if (sleeping || now >= wakeAt) {
             setViewVisibility(R.id.bedtime_footer, View.GONE)
         } else {
             setTextViewText(R.id.bedtime_footer, "${wakeClockLabel(wake)}에 일어나요")
@@ -66,6 +74,7 @@ internal fun Notification.Builder.setBedtimeCard(
     }
     val summary = RemoteViews(context.packageName, R.layout.notification_bedtime_collapsed).apply {
         setTextViewText(R.id.bedtime_title, title)
+        if (sleeping) setViewVisibility(R.id.bedtime_detail, View.GONE)
         setTextViewText(R.id.bedtime_detail, detail)
     }
     return setContentTitle(title)

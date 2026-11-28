@@ -160,6 +160,14 @@ internal class MorningAlarms(private val context: Context) {
     }
     fun currentSlot(id: String): AlarmSlot? = readSlot(id)
 
+    fun confirmRoutineWake(id: String, at: Long): Boolean {
+        if (!RoutineWakeAlarm.isRoutine(id) || !isRinging(id, at)) return false
+        BedtimeReminders(context).recordWakeConfirmation(at)
+        cancel(id)
+        MorningEvents.emit(context, "alarmDismissed", id)
+        return true
+    }
+
     fun isRinging(id: String, at: Long): Boolean {
         val value = state().optJSONObject(id) ?: return false
         return value.optLong("atMillis") == at && value.optString("state") == "ringing"
@@ -181,7 +189,14 @@ internal class MorningAlarms(private val context: Context) {
             .setContentTitle(if (id == RoutineWakeAlarm.PREVIEW_ID) "기상 알람 테스트" else "기상 알람")
             .setContentText(if (routineWake) "일어났다면 기상을 확인해 주세요." else "기상 확인은 앱에서 별도로 진행해 주세요.").setCategory(Notification.CATEGORY_ALARM)
             .setContentIntent(open).setOngoing(true)
-            .addAction(Notification.Action.Builder(null, if (routineWake) "기상 확인" else "알람 해제", token(id, "dismiss", at)).build())
+        val dismiss = if (RoutineWakeAlarm.isRoutine(id)) {
+            PendingIntent.getActivity(context, 0, Intent(context, WakeAlarmActivity::class.java)
+                .setData(Uri.parse("morning-routine://confirm-wake/$id/$at"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .putExtra("alarmId", id).putExtra("atMillis", at).putExtra("confirmWake", true),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        } else token(id, "dismiss", at)
+        builder.addAction(Notification.Action.Builder(null, if (routineWake) "기상 확인" else "알람 해제", dismiss).build())
         if (routineWake) {
             val screen = PendingIntent.getActivity(
                 context, 0,
@@ -226,11 +241,12 @@ class MorningAlarmReceiver : BroadcastReceiver() {
                     if (RoutineWakeAlarm.isRoutine(id)) RoutineWakeAlarm(context).afterFire(id, at)
                 }
                 "dismiss" -> {
-                    alarms.cancel(id)
                     if (RoutineWakeAlarm.isRoutine(id)) {
-                        BedtimeReminders(context).recordWakeConfirmation(intent.getLongExtra("atMillis", 0))
+                        alarms.confirmRoutineWake(id, intent.getLongExtra("atMillis", 0))
+                    } else {
+                        alarms.cancel(id)
+                        MorningEvents.emit(context, "alarmDismissed", id)
                     }
-                    MorningEvents.emit(context, "alarmDismissed", id)
                 }
                 "snooze" -> {
                     val at = System.currentTimeMillis() + 5 * 60_000L
@@ -417,6 +433,10 @@ internal class MorningPlatform(private val activity: Activity, messenger: Binary
                             result.success("scheduled")
                         }
                     }
+                }
+                "simulateBedtimeSleep" -> {
+                    val reminders = BedtimeReminders(context)
+                    result.success(reminders.recordSleep(reminders.activeWakeAt()))
                 }
                 "configureBedtimeReminders" -> {
                     BedtimeReminders(context).configure(requireNotNull(call.arguments as? String))

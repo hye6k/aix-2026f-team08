@@ -231,6 +231,25 @@ class _MorningConceptScreenState extends State<MorningConceptScreen>
   bool _wakeAlarmEnabled = false;
   String? _wakeAlarmStatus;
   bool _summaryReady = false;
+  DateTime? _confirmedHomeWake;
+
+  Future<void> _simulateBedtimeSleep() async {
+    var applied = false;
+    try {
+      applied =
+          await _platform.invokeMethod<bool>('simulateBedtimeSleep') == true;
+    } on PlatformException {
+      // A device error is reported with the same retry guidance below.
+    } on MissingPluginException {
+      // This action requires a rebuilt Android app.
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(applied ? '취침 감지 이벤트를 적용했어요.' : '활성 취침 알림을 먼저 띄워 주세요.'),
+      ),
+    );
+  }
 
   Future<void> _syncRoutineSummary({bool readLaunch = false}) async {
     if (!_summaryReady || !Platform.isAndroid) return;
@@ -242,6 +261,29 @@ class _MorningConceptScreenState extends State<MorningConceptScreen>
         setState(() => _tab = 0);
       }
       final realRoutines = _mockActive ? _originalRoutines! : _routines;
+      final localNow = DateTime.now();
+      final todayRoutine = realRoutines
+          .where((route) => route.days.contains(localNow.weekday))
+          .firstOrNull;
+      final todayWake = todayRoutine?.wake;
+      final planned = todayWake == null
+          ? null
+          : DateTime(
+              localNow.year,
+              localNow.month,
+              localNow.day,
+              todayWake.hour,
+              todayWake.minute,
+            );
+      final confirmed = planned == null
+          ? null
+          : await _platform.invokeMethod<int>('takeWakeConfirmationTime', {
+              'wakeAt': planned.millisecondsSinceEpoch,
+            });
+      final confirmedWake = confirmed == null ? null : planned;
+      if (mounted && _confirmedHomeWake != confirmedWake) {
+        setState(() => _confirmedHomeWake = confirmedWake);
+      }
       final wakeRoutes = [
         for (final route in realRoutines)
           if (route.wake case final wake? when route.days.isNotEmpty)
@@ -1080,6 +1122,8 @@ class _MorningConceptScreenState extends State<MorningConceptScreen>
     final wakeAt = wake == null
         ? null
         : DateTime(day.year, day.month, day.day, wake.hour, wake.minute);
+    final wakeConfirmed =
+        !_mockActive && wakeAt != null && wakeAt == _confirmedHomeWake;
     final prepareMinutes = active == null
         ? null
         : _typicalTripMinutes(active, preparation: true);
@@ -1093,6 +1137,7 @@ class _MorningConceptScreenState extends State<MorningConceptScreen>
     final sleepWake = showWakeSuggestion ? suggestedWake : wakeAt;
     final bedtime = sleepWake?.subtract(Duration(minutes: _sleepGoalMinutes));
     final night =
+        !wakeConfirmed &&
         (now.hour >= 18 || now.hour < 4) &&
         sleepWake != null &&
         sleepWake.isAfter(now) &&
@@ -1178,7 +1223,7 @@ class _MorningConceptScreenState extends State<MorningConceptScreen>
                   children: [
                     Expanded(
                       child: Text(
-                        when,
+                        wakeConfirmed ? '기상 완료 · 출발 준비' : when,
                         style: const TextStyle(color: Color(0xffc2dccd)),
                       ),
                     ),
@@ -1217,46 +1262,47 @@ class _MorningConceptScreenState extends State<MorningConceptScreen>
             ),
           ),
           const SizedBox(height: 16),
-          _card('기상 시간', [
-            Text(
-              active.wake == null
-                  ? '원하는 기상 시간을 정해 주세요.'
-                  : '${active.wake!.format(context)}에 일어나기',
-              style: const TextStyle(fontSize: 16),
-            ),
-            if (showWakeSuggestion && !night)
+          if (!wakeConfirmed)
+            _card('기상 시간', [
               Text(
-                '${_time(suggestedWake)} 기상 권장 · 평소 준비 $prepareMinutes분',
-                style: const TextStyle(color: _Colors.muted),
+                active.wake == null
+                    ? '원하는 기상 시간을 정해 주세요.'
+                    : '${active.wake!.format(context)}에 일어나기',
+                style: const TextStyle(fontSize: 16),
               ),
-            if (remaining != null) ...[
+              if (showWakeSuggestion && !night)
+                Text(
+                  '${_time(suggestedWake)} 기상 권장 · 평소 준비 $prepareMinutes분',
+                  style: const TextStyle(color: _Colors.muted),
+                ),
+              if (remaining != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  remaining.isNegative || remaining == Duration.zero
+                      ? '설정한 기상 시각이 지났어요.'
+                      : '지금 잠들면 기상 시각까지 $duration 남아요.',
+                  style: const TextStyle(color: _Colors.muted, fontSize: 13),
+                ),
+              ],
               const SizedBox(height: 8),
-              Text(
-                remaining.isNegative || remaining == Duration.zero
-                    ? '설정한 기상 시각이 지났어요.'
-                    : '지금 잠들면 기상 시각까지 $duration 남아요.',
-                style: const TextStyle(color: _Colors.muted, fontSize: 13),
+              if (!_mockActive &&
+                  _wakeAlarmEnabled &&
+                  (_wakeAlarmStatus == 'exact_required' ||
+                      _wakeAlarmStatus == 'permission_required'))
+                TextButton(
+                  onPressed: _requestWakePermission,
+                  child: const Text('기상 알람 권한 켜기'),
+                )
+              else if (!_mockActive && _wakeAlarmStatus == 'error')
+                const Text('기상 알람을 예약하지 못했어요.'),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton(
+                  onPressed: () => _chooseWake(active),
+                  child: Text(active.wake == null ? '기상 시간 정하기' : '기상 시간 변경'),
+                ),
               ),
-            ],
-            const SizedBox(height: 8),
-            if (!_mockActive &&
-                _wakeAlarmEnabled &&
-                (_wakeAlarmStatus == 'exact_required' ||
-                    _wakeAlarmStatus == 'permission_required'))
-              TextButton(
-                onPressed: _requestWakePermission,
-                child: const Text('기상 알람 권한 켜기'),
-              )
-            else if (!_mockActive && _wakeAlarmStatus == 'error')
-              const Text('기상 알람을 예약하지 못했어요.'),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton(
-                onPressed: () => _chooseWake(active),
-                child: Text(active.wake == null ? '기상 시간 정하기' : '기상 시간 변경'),
-              ),
-            ),
-          ]),
+            ]),
         ],
       ],
     );
@@ -1686,6 +1732,10 @@ class _MorningConceptScreenState extends State<MorningConceptScreen>
                     TextButton(
                       onPressed: _openWakeScreenPermission,
                       child: const Text('기상 알람 전체 화면 권한'),
+                    ),
+                    TextButton(
+                      onPressed: _simulateBedtimeSleep,
+                      child: const Text('취침 감지 이벤트 테스트'),
                     ),
                     const SizedBox(height: 16),
                   ],

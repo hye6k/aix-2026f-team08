@@ -38,6 +38,16 @@ internal class BedtimeReminders(private val context: Context) {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+    fun activeWakeAt(): Long = prefs.getLong("active", 0)
+
+    fun recordSleep(wakeAt: Long): Boolean {
+        if (wakeAt <= System.currentTimeMillis() || activeWakeAt() != wakeAt) return false
+        if (prefs.getLong("sleepingWakeAt", 0) == wakeAt) return true
+        prefs.edit().putLong("sleepingWakeAt", wakeAt).apply()
+        refresh()
+        return true
+    }
+
     fun confirm(wakeAt: Long) {
         if (prefs.getLong("active", 0) != wakeAt) return
         recordWakeConfirmation(wakeAt)
@@ -48,6 +58,7 @@ internal class BedtimeReminders(private val context: Context) {
         val edit = prefs.edit()
             .putLong("confirmed", wakeAt)
             .putLong("confirmedAt", System.currentTimeMillis())
+        if (prefs.getLong("sleepingWakeAt", 0) == wakeAt) edit.remove("sleepingWakeAt")
         if (prefs.getLong("active", 0) == wakeAt) {
             edit.remove("active")
             notifications.cancel(CARD)
@@ -70,7 +81,7 @@ internal class BedtimeReminders(private val context: Context) {
         val routes = config.optJSONArray("routes") ?: JSONArray()
         if (!config.optBoolean("enabled") || routes.length() == 0) {
             notifications.cancel(CARD)
-            prefs.edit().remove("active").remove("postedAt").apply()
+            prefs.edit().remove("active").remove("postedAt").remove("sleepingWakeAt").apply()
             return
         }
 
@@ -108,27 +119,30 @@ internal class BedtimeReminders(private val context: Context) {
         // remove the stale card and use the replacement schedule.
         if (scheduleChanged && active != 0L && reminders.none { it.wakeAt == active }) {
             notifications.cancel(CARD)
-            prefs.edit().remove("active").remove("postedAt").apply()
+            prefs.edit().remove("active").remove("postedAt").remove("sleepingWakeAt").apply()
         }
         val due = current ?: if (prefs.getLong("active", 0) == 0L) {
             reminders.filter { it.at <= now && it.wakeAt > now }.maxByOrNull { it.at }
         } else null
+        val sleeping = due != null && now < due.wakeAt &&
+            prefs.getLong("sleepingWakeAt", 0) == due.wakeAt
         if (due != null) {
             val activeCard = notifications.activeNotifications.any { it.id == CARD }
             val newReminder = !activeCard || prefs.getLong("active", 0) != due.wakeAt ||
                 prefs.getLong("postedAt", 0) != due.at
             val displayMinute = minOf(now, due.wakeAt) / MINUTE
-            if ((newReminder || prefs.getLong("displayMinute", -1) != displayMinute) &&
-                show(due, now, due.wakeAt - goal, silent = !newReminder)
+            val modeChanged = prefs.getBoolean("displaySleeping", false) != sleeping
+            if ((newReminder || modeChanged || (!sleeping && prefs.getLong("displayMinute", -1) != displayMinute)) &&
+                show(due, now, due.wakeAt - goal, silent = sleeping || !newReminder, sleeping = sleeping)
             ) {
                 prefs.edit().putLong("active", due.wakeAt).putLong("postedAt", due.at)
-                    .putLong("displayMinute", displayMinute).apply()
+                    .putLong("displayMinute", displayMinute).putBoolean("displaySleeping", sleeping).apply()
             }
         }
 
-        val nextReminder = reminders.filter { it.at > now }.minOfOrNull { it.at }
+        val nextReminder = reminders.filter { it.at > now && (!sleeping || it.wakeAt != due?.wakeAt) }.minOfOrNull { it.at }
         val nextUpdate = due?.wakeAt?.takeIf { it > now && prefs.getLong("active", 0) == it }
-            ?.let { minOf((now / MINUTE + 1) * MINUTE, it) }
+            ?.let { if (sleeping) it else minOf((now / MINUTE + 1) * MINUTE, it) }
         // Refresh the displayed minutes without waking the device.
         if (nextUpdate != null) {
             try {
@@ -149,7 +163,7 @@ internal class BedtimeReminders(private val context: Context) {
         alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, alarm)
     }
 
-    private fun show(reminder: Reminder, now: Long, bedtime: Long, silent: Boolean): Boolean {
+    private fun show(reminder: Reminder, now: Long, bedtime: Long, silent: Boolean, sleeping: Boolean): Boolean {
         if (Build.VERSION.SDK_INT >= 33 &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return false
@@ -173,7 +187,7 @@ internal class BedtimeReminders(private val context: Context) {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         builder.setSmallIcon(R.drawable.ic_routine_notification)
-            .setBedtimeCard(context, now, bedtime, reminder.wakeAt)
+            .setBedtimeCard(context, now, bedtime, reminder.wakeAt, sleeping)
             .setOnlyAlertOnce(silent)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setOngoing(true)
@@ -191,6 +205,7 @@ internal class BedtimeReminders(private val context: Context) {
     }
 
     companion object {
+        const val SLEEP = "io.github.hye6k.morning_routine.BEDTIME_SLEEP"
         const val TICK = "io.github.hye6k.morning_routine.BEDTIME_TICK"
         private const val UPDATE = "io.github.hye6k.morning_routine.BEDTIME_UPDATE"
         const val CONFIRM = "io.github.hye6k.morning_routine.BEDTIME_CONFIRM"
@@ -203,10 +218,10 @@ internal class BedtimeReminders(private val context: Context) {
 class BedtimeReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val reminders = BedtimeReminders(context)
-        if (intent.action == BedtimeReminders.CONFIRM) {
-            reminders.confirm(intent.getLongExtra("wakeAt", 0))
-        } else {
-            reminders.refresh()
+        when (intent.action) {
+            BedtimeReminders.CONFIRM -> reminders.confirm(intent.getLongExtra("wakeAt", 0))
+            BedtimeReminders.SLEEP -> reminders.recordSleep(intent.getLongExtra("wakeAt", 0))
+            else -> reminders.refresh()
         }
     }
 }

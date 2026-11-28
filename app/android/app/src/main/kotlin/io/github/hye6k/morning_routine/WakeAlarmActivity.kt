@@ -33,6 +33,10 @@ class WakeAlarmActivity : Activity() {
             finish()
             return
         }
+        if (intent.getBooleanExtra("confirmWake", false) && RoutineWakeAlarm.isRoutine(id)) {
+            confirmAndOpenRoutine(id)
+            return
+        }
         if (Build.VERSION.SDK_INT >= 27) {
             setShowWhenLocked(true)
             setTurnScreenOn(true)
@@ -104,6 +108,10 @@ class WakeAlarmActivity : Activity() {
             )
             setOnClickListener {
                 isEnabled = false
+                if (RoutineWakeAlarm.isRoutine(id)) {
+                    confirmAndOpenRoutine(id)
+                    return@setOnClickListener
+                }
                 sendBroadcast(
                     Intent(this@WakeAlarmActivity, MorningAlarmReceiver::class.java)
                         .setAction("dismiss")
@@ -114,6 +122,15 @@ class WakeAlarmActivity : Activity() {
             }
         }, LinearLayout.LayoutParams(-1, -2))
         setContentView(screen)
+    }
+
+    private fun confirmAndOpenRoutine(id: String) {
+        if (MorningAlarms(this).confirmRoutineWake(id, scheduledAt)) {
+            startActivity(Intent(this, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra("open_routine_summary", true))
+        }
+        finish()
     }
 
     override fun onResume() {

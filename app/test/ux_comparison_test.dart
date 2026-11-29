@@ -347,6 +347,45 @@ void main() {
     expect(find.text('23:00 취침 권장'), findsOneWidget);
   });
 
+  testWidgets('하루 시연에서 취침부터 도착까지 한 건으로 기록된다', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(800, 950));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MorningConceptScreen(
+          now: DateTime(2026, 11, 15),
+          developerOptions: true,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    Future<void> tap(String label) async {
+      final target = find.text(label).last;
+      await tester.ensureVisible(target);
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    for (final label in ['시작하기', '설정', '개발자 옵션', '하루 흐름 시연']) {
+      await tap(label);
+    }
+    expect(find.text('23:00 취침 권장'), findsOneWidget);
+    await tap('취침 감지');
+    expect(find.text('07:00에 일어나요'), findsOneWidget);
+    await tap('기상 확인');
+    expect(find.text('기상 완료 · 출발 준비'), findsOneWidget);
+    await tap('출발 감지');
+    expect(find.text('이동 중 · 학교'), findsOneWidget);
+    await tap('도착 감지');
+    expect(find.text('학교에 도착했어요'), findsOneWidget);
+    await tap('기록 보기');
+    expect(find.textContaining('도착 08:57'), findsOneWidget);
+    expect(
+      (await SharedPreferences.getInstance()).getString('ux_trip_records_v1'),
+      isNull,
+    );
+  });
+
   testWidgets('같은 경로의 기록 3건으로 출발 시각을 계산한다', (tester) async {
     await tester.binding.setSurfaceSize(const Size(800, 950));
     addTearDown(() => tester.binding.setSurfaceSize(null));

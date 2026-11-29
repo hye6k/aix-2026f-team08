@@ -251,6 +251,72 @@ class _MorningConceptScreenState extends State<MorningConceptScreen>
     );
   }
 
+  Future<void> _importDepartureConfirmations() async {
+    if (_mockActive || _tripSaving) return;
+    _tripSaving = true;
+    try {
+      final raw = await _platform.invokeMethod<String>(
+        'pendingDepartureConfirmations',
+      );
+      final pending = (jsonDecode(raw ?? '[]') as List)
+          .cast<Map<String, dynamic>>();
+      if (pending.isEmpty || !mounted) return;
+      final trips = [..._trips];
+      final acknowledged = <int>[];
+      for (final entry in pending) {
+        final timestamp = entry['at'] as int;
+        final at = DateTime.fromMillisecondsSinceEpoch(timestamp);
+        final id = entry['id'] as int;
+        if (!trips.any(
+          (trip) =>
+              trip.routineId == id && DateUtils.isSameDay(trip.departure, at),
+        )) {
+          if (trips.any((trip) => trip.arrival == null)) continue;
+          final wakeMinute = entry['wakeMinute'] as int;
+          final wake = wakeMinute < 0
+              ? null
+              : TimeOfDay(hour: wakeMinute ~/ 60, minute: wakeMinute % 60);
+          final route = _Routine(
+            id,
+            entry['name'] as String,
+            entry['origin'] as int,
+            entry['destination'] as int,
+            const TimeOfDay(hour: 0, minute: 0),
+            {},
+            wake: wake,
+          );
+          final confirmed = await _confirmedWake(route, at);
+          trips.add(
+            _Trip(
+              id,
+              route.origin,
+              route.destination,
+              route.name,
+              at,
+              null,
+              wake: confirmed,
+            ),
+          );
+        }
+        acknowledged.add(timestamp);
+      }
+      if (!mounted || acknowledged.isEmpty) return;
+      if (!await (await _preferences).setString(
+        _tripPreference,
+        jsonEncode(trips.map((trip) => trip.toJson()).toList()),
+      )) {
+        return;
+      }
+      if (mounted) setState(() => _trips = trips);
+      await _platform.invokeMethod<void>(
+        'acknowledgeDepartureConfirmations',
+        acknowledged,
+      );
+    } finally {
+      if (mounted) setState(() => _tripSaving = false);
+    }
+  }
+
   Future<void> _syncRoutineSummary({bool readLaunch = false}) async {
     if (!_summaryReady || !Platform.isAndroid) return;
     try {
@@ -260,6 +326,7 @@ class _MorningConceptScreenState extends State<MorningConceptScreen>
           mounted) {
         setState(() => _tab = 0);
       }
+      if (readLaunch) await _importDepartureConfirmations();
       final realRoutines = _mockActive ? _originalRoutines! : _routines;
       final localNow = DateTime.now();
       final todayRoutine = realRoutines
@@ -322,7 +389,7 @@ class _MorningConceptScreenState extends State<MorningConceptScreen>
         (route) => route.days.isNotEmpty,
       )) {
         final travelMinutes = _typicalTripMinutes(route, useMock: false);
-        if (travelMinutes == null) continue;
+
         final destination = realPlaces
             .where((place) => place.id == route.destination)
             .firstOrNull;
@@ -331,8 +398,14 @@ class _MorningConceptScreenState extends State<MorningConceptScreen>
           'days': route.days.toList()..sort(),
           'hour': route.deadline.hour,
           'minute': route.deadline.minute,
-          'travelMinutes': travelMinutes,
+          'travelMinutes': ?travelMinutes,
+          if (route.wake case final wake?)
+            'wakeMinute': wake.hour * 60 + wake.minute,
           'destination': destination.name,
+          'id': route.id,
+          'name': route.name,
+          'origin': route.origin,
+          'destinationId': route.destination,
         });
       }
       final today = DateUtils.dateOnly(DateTime.now());
@@ -581,6 +654,20 @@ class _MorningConceptScreenState extends State<MorningConceptScreen>
     unawaited(_syncRoutineSummary());
   }
 
+  List<int> _recentPlaceIds() {
+    final visits = [
+      for (final trip in _visibleTrips) (trip.origin, trip.departure),
+      for (final trip in _visibleTrips)
+        if (trip.arrival case final arrival?) (trip.destination, arrival),
+      if (_mockActive)
+        for (final record in _mockRecords()) ...[
+          (record.routine.origin, record.departure),
+          (record.routine.destination, record.arrival),
+        ],
+    ]..sort((a, b) => b.$2.compareTo(a.$2));
+    return visits.map((visit) => visit.$1).toSet().take(5).toList();
+  }
+
   Future<void> _routineEditor({
     _Routine? existing,
     bool schedule = false,
@@ -596,6 +683,7 @@ class _MorningConceptScreenState extends State<MorningConceptScreen>
             places: _places,
             routines: _routines,
             addPlace: _placeEditor,
+            recentPlaceIds: _recentPlaceIds(),
           ),
         ),
       ),
@@ -740,6 +828,8 @@ class _MorningConceptScreenState extends State<MorningConceptScreen>
   int _mockPlaceCount = 4;
   int _mockRoutineCount = 3;
 
+  int? _demoStage;
+  bool _demoAdvancing = false;
   DateTime? _scenarioStart;
   Stopwatch? _scenarioClock;
 
@@ -752,6 +842,7 @@ class _MorningConceptScreenState extends State<MorningConceptScreen>
     bool rest = false,
     bool tripScenario = false,
     bool evening = false,
+    bool guided = false,
   }) {
     if (!_mockActive) {
       _originalPlaces = [..._places];
@@ -767,6 +858,7 @@ class _MorningConceptScreenState extends State<MorningConceptScreen>
     final later = DateTime(now.year, now.month, now.day + 2);
     setState(() {
       _mockActive = true;
+      _demoStage = guided ? 0 : null;
       _observedOrigin = null;
       _mockTrips = [];
       _recordMonth = null;
@@ -894,6 +986,7 @@ class _MorningConceptScreenState extends State<MorningConceptScreen>
         ..addAll(_originalRoutines!);
       _nextId = _originalNextId!;
       _mockActive = false;
+      _demoStage = null;
       _scenarioStart = null;
       _scenarioClock = null;
       _mockTrips = [];
@@ -909,7 +1002,9 @@ class _MorningConceptScreenState extends State<MorningConceptScreen>
 
   Future<DateTime?> _confirmedWake(_Routine routine, DateTime departure) async {
     if (_mockActive) {
-      return _scenarioStart?.subtract(const Duration(minutes: 40));
+      return _demoStage == null
+          ? _scenarioStart?.subtract(const Duration(minutes: 40))
+          : DateTime(2026, 11, 9, 7);
     }
     final wake = routine.wake;
     if (!Platform.isAndroid || wake == null) return null;
@@ -1101,6 +1196,62 @@ class _MorningConceptScreenState extends State<MorningConceptScreen>
         ],
       );
 
+  Future<void> _advanceDemo() async {
+    final stage = _demoStage;
+    if (_demoAdvancing || stage == null) return;
+    if (stage == 4) {
+      setState(() => _tab = 1);
+      return;
+    }
+    setState(() => _demoAdvancing = true);
+    try {
+      final morning = DateTime(2026, 11, 9, 7);
+      if (stage == 2) {
+        final routine = _routineOn(morning);
+        if (routine == null) return;
+        final minutes = _typicalTripMinutes(routine) ?? 35;
+        _scenarioStart = DateTime(
+          2026,
+          11,
+          9,
+          9,
+        ).subtract(Duration(minutes: minutes));
+        _scenarioClock!.reset();
+        await _recordTrip(routine: routine);
+        if (!mounted || _activeTrip == null) return;
+      } else if (stage == 3) {
+        _scenarioStart = DateTime(2026, 11, 9, 8, 57);
+        _scenarioClock!.reset();
+        await _recordTrip();
+        if (!mounted || _activeTrip != null) return;
+      } else if (stage == 1) {
+        _scenarioStart = morning;
+        _scenarioClock!.reset();
+      }
+      if (mounted && _demoStage == stage) {
+        setState(() => _demoStage = stage + 1);
+      }
+    } finally {
+      if (mounted) setState(() => _demoAdvancing = false);
+    }
+  }
+
+  Widget _demoControls(int stage) {
+    const stages = ['취침 안내', '취침 감지', '기상 완료', '이동 중', '도착 완료'];
+    const actions = ['취침 감지', '기상 확인', '출발 감지', '도착 감지', '기록 보기'];
+    return _card('하루 시연', [
+      LinearProgressIndicator(value: (stage + 1) / stages.length),
+      const SizedBox(height: 14),
+      Text(stages[stage], style: const TextStyle(fontWeight: FontWeight.w700)),
+      const SizedBox(height: 8),
+      FilledButton(
+        onPressed: _demoAdvancing ? null : _advanceDemo,
+        child: Text(actions[stage]),
+      ),
+      TextButton(onPressed: _restoreOriginal, child: const Text('시연 종료')),
+    ]);
+  }
+
   Widget _today() {
     final now = _now;
     final (active, day) = _homeRoutine(now);
@@ -1123,7 +1274,8 @@ class _MorningConceptScreenState extends State<MorningConceptScreen>
         ? null
         : DateTime(day.year, day.month, day.day, wake.hour, wake.minute);
     final wakeConfirmed =
-        !_mockActive && wakeAt != null && wakeAt == _confirmedHomeWake;
+        (_demoStage == 2 && showToday) ||
+        (!_mockActive && wakeAt != null && wakeAt == _confirmedHomeWake);
     final prepareMinutes = active == null
         ? null
         : _typicalTripMinutes(active, preparation: true);
@@ -1174,12 +1326,18 @@ class _MorningConceptScreenState extends State<MorningConceptScreen>
               child: const Text('위치 감지 다시 켜기'),
             ),
           ]),
-        if (trip != null)
+        if (_demoStage == 4)
+          _card('학교에 도착했어요', [
+            const Text('오늘 루틴을 완료했어요.'),
+            if (_mockTrips.lastOrNull?.arrival case final arrival?)
+              Text('${_time(arrival)} 도착'),
+          ])
+        else if (trip != null)
           _card('이동 중 · ${_placeName(trip.destination)}', [
             Row(
               children: [
                 Expanded(child: Text('출발 ${_time(trip.departure)}')),
-                _tripMenu(),
+                if (_demoStage == null) _tripMenu(),
               ],
             ),
           ])
@@ -1227,13 +1385,15 @@ class _MorningConceptScreenState extends State<MorningConceptScreen>
                         style: const TextStyle(color: Color(0xffc2dccd)),
                       ),
                     ),
-                    if (showToday)
+                    if (showToday && _demoStage == null)
                       _tripMenu(routine: active, iconColor: Colors.white),
                   ],
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  night
+                  _demoStage == 1
+                      ? '${_time(wakeAt!)}에 일어나요'
+                      : night
                       ? (bedtime.isAfter(now)
                             ? '${_time(bedtime)} 취침 권장'
                             : '지금 취침 권장')
@@ -1248,7 +1408,9 @@ class _MorningConceptScreenState extends State<MorningConceptScreen>
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  night
+                  _demoStage == 1
+                      ? _placeName(active.destination)
+                      : night
                       ? '${_time(sleepWake)} 기상${showWakeSuggestion ? ' 권장' : ''} · ${_placeName(active.destination)}'
                       : leaveAt == null
                       ? _placeName(active.destination)
@@ -1262,7 +1424,7 @@ class _MorningConceptScreenState extends State<MorningConceptScreen>
             ),
           ),
           const SizedBox(height: 16),
-          if (!wakeConfirmed)
+          if (!wakeConfirmed && _demoStage == null)
             _card('기상 시간', [
               Text(
                 active.wake == null
@@ -1304,6 +1466,7 @@ class _MorningConceptScreenState extends State<MorningConceptScreen>
               ),
             ]),
         ],
+        if (_demoStage case final stage?) _demoControls(stage),
       ],
     );
   }
@@ -1914,6 +2077,17 @@ class _MorningConceptScreenState extends State<MorningConceptScreen>
                     style: TextStyle(height: 1.5),
                   ),
                   const SizedBox(height: 16),
+                  FilledButton(
+                    onPressed: () {
+                      _mockExample(
+                        tripScenario: true,
+                        evening: true,
+                        guided: true,
+                      );
+                      Navigator.pop(routeContext);
+                    },
+                    child: const Text('하루 흐름 시연'),
+                  ),
                   FilledButton.tonal(
                     onPressed: () {
                       _mockExample(tripScenario: true);
@@ -2728,6 +2902,7 @@ class _RoutineEditor extends StatefulWidget {
     required this.places,
     required this.routines,
     required this.addPlace,
+    required this.recentPlaceIds,
     this.existing,
     required this.schedule,
   });
@@ -2735,6 +2910,7 @@ class _RoutineEditor extends StatefulWidget {
   final List<_Place> places;
   final List<_Routine> routines;
   final Future<void> Function() addPlace;
+  final List<int> recentPlaceIds;
   final _Routine? existing;
   final bool schedule;
   @override
@@ -2762,6 +2938,15 @@ class _RoutineEditorState extends State<_RoutineEditor> {
     final label = isOrigin ? '출발지' : '도착지';
     final current = isOrigin ? origin : destination;
     const addPlace = -1;
+    final byId = {for (final place in widget.places) place.id: place};
+    final recent = widget.recentPlaceIds
+        .map((id) => byId[id])
+        .nonNulls
+        .toList();
+    final ordered = [
+      ...recent,
+      ...widget.places.where((place) => !recent.contains(place)),
+    ];
     final choice = await showModalBottomSheet<int>(
       context: context,
       isScrollControlled: true,
@@ -2813,11 +2998,11 @@ class _RoutineEditorState extends State<_RoutineEditor> {
                   Flexible(
                     child: ListView.separated(
                       shrinkWrap: true,
-                      itemCount: widget.places.length,
+                      itemCount: ordered.length,
                       separatorBuilder: (_, _) =>
                           const Divider(height: 1, color: _Colors.outline),
                       itemBuilder: (_, index) {
-                        final place = widget.places[index];
+                        final place = ordered[index];
                         final selected = place.id == current;
                         final showAddress =
                             place.location.isNotEmpty &&
@@ -2836,9 +3021,11 @@ class _RoutineEditorState extends State<_RoutineEditor> {
                             place.name,
                             style: const TextStyle(fontWeight: FontWeight.w600),
                           ),
-                          subtitle: showAddress
+                          subtitle: showAddress || index < recent.length
                               ? Text(
-                                  place.location,
+                                  index < recent.length
+                                      ? '최근 이용한 장소'
+                                      : place.location,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(color: _Colors.muted),

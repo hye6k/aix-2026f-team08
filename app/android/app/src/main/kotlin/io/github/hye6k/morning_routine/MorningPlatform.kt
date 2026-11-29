@@ -376,6 +376,13 @@ internal class MorningPlatform(private val activity: Activity, messenger: Binary
                     val wakeAt = requireNotNull(call.argument<Number>("wakeAt")).toLong()
                     result.success(BedtimeReminders(context).confirmationTime(wakeAt))
                 }
+                "pendingDepartureConfirmations" -> result.success(DepartureReminder(context).pendingDepartures())
+                "acknowledgeDepartureConfirmations" -> {
+                    DepartureReminder(context).acknowledgeDepartures(
+                        requireNotNull(call.arguments as? List<*>).map { (it as Number).toLong() }
+                    )
+                    result.success(null)
+                }
                 "configureDepartureReminder" -> {
                     DepartureReminder(context).configure(requireNotNull(call.arguments as? String))
                     result.success(null)

@@ -1687,6 +1687,134 @@ class _MorningConceptScreenState extends State<MorningConceptScreen>
     );
   }
 
+  static const _testRoutineId = -1;
+
+  Future<void> _configureTestRoutine(BuildContext routeContext) async {
+    final selected = await showTimePicker(
+      context: routeContext,
+      helpText: '테스트 기상 시각',
+      initialTime: TimeOfDay.fromDateTime(
+        DateTime.now().add(const Duration(minutes: 5)),
+      ),
+    );
+    if (selected == null || !routeContext.mounted || !mounted) return;
+    final now = DateTime.now();
+    var wake = DateTime(
+      now.year,
+      now.month,
+      now.day,
+      selected.hour,
+      selected.minute,
+    );
+    if (!wake.isAfter(now)) {
+      wake = DateTime(
+        now.year,
+        now.month,
+        now.day + 1,
+        selected.hour,
+        selected.minute,
+      );
+    }
+    final latestArrival = DateTime(wake.year, wake.month, wake.day, 23, 59);
+    final proposedArrival = wake.add(const Duration(minutes: 45));
+    final arrival = proposedArrival.isBefore(latestArrival)
+        ? proposedArrival
+        : latestArrival;
+    final messenger = ScaffoldMessenger.of(routeContext);
+    if (!arrival.isAfter(wake)) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('도착 시각을 잡을 수 있도록 11시 59분보다 일찍 설정해 주세요.')),
+      );
+      return;
+    }
+    final existing = _routines
+        .where(
+          (routine) =>
+              routine.id != _testRoutineId &&
+              routine.days.contains(wake.weekday),
+        )
+        .firstOrNull;
+    if (existing != null) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: const Text('이 요일에 루틴이 이미 있어요.'),
+          action: SnackBarAction(
+            label: '기존 기상 시각 변경',
+            onPressed: () => _chooseWake(existing),
+          ),
+        ),
+      );
+      return;
+    }
+    final places = [
+      ..._places.where((place) => place.id != -2 && place.id != -3),
+      _Place(-2, '테스트 출발지', ''),
+      _Place(-3, '테스트 도착지', ''),
+    ];
+    final routines = [
+      ..._routines.where((routine) => routine.id != _testRoutineId),
+      _Routine(
+        _testRoutineId,
+        '알림 테스트 루틴',
+        -2,
+        -3,
+        TimeOfDay.fromDateTime(arrival),
+        {wake.weekday},
+        wake: selected,
+      ),
+    ];
+    if (!await _saveTestRoutineData(places, routines) ||
+        !routeContext.mounted) {
+      return;
+    }
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text('테스트 루틴을 저장했어요. ${_date(wake)} ${_time(wake)} 기상'),
+      ),
+    );
+  }
+
+  Future<void> _removeTestRoutine(BuildContext routeContext) async {
+    final routines = _routines
+        .where((routine) => routine.id != _testRoutineId)
+        .toList();
+    if (routines.length == _routines.length) return;
+    final places = _places
+        .where(
+          (place) =>
+              (place.id != -2 && place.id != -3) ||
+              routines.any(
+                (routine) =>
+                    routine.origin == place.id ||
+                    routine.destination == place.id,
+              ),
+        )
+        .toList();
+    if (!await _saveTestRoutineData(places, routines) ||
+        !routeContext.mounted) {
+      return;
+    }
+    ScaffoldMessenger.of(routeContext)
+        .showSnackBar(const SnackBar(content: Text('테스트 루틴을 삭제했어요.')));
+  }
+
+  Future<bool> _saveTestRoutineData(
+    List<_Place> places,
+    List<_Routine> routines,
+  ) async {
+    if (!await _save(places, routines) || !mounted) return false;
+    setState(() {
+      _places
+        ..clear()
+        ..addAll(places);
+      _routines
+        ..clear()
+        ..addAll(routines);
+    });
+    await _syncRoutineSummary();
+    return true;
+  }
+
   void _openDeveloper() {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -1699,6 +1827,18 @@ class _MorningConceptScreenState extends State<MorningConceptScreen>
                 padding: const EdgeInsets.all(24),
                 children: [
                   if (Platform.isAndroid) ...[
+                    OutlinedButton(
+                      onPressed: _mockActive
+                          ? null
+                          : () => _configureTestRoutine(routeContext),
+                      child: const Text('알림 테스트 루틴 설정'),
+                    ),
+                    TextButton(
+                      onPressed: _mockActive
+                          ? null
+                          : () => _removeTestRoutine(routeContext),
+                      child: const Text('알림 테스트 루틴 삭제'),
+                    ),
                     OutlinedButton(
                       onPressed: () =>
                           _testBedtimeAlert(routeContext, delayed: true),

@@ -386,6 +386,51 @@ void main() {
     );
   });
 
+  testWidgets('첫날과 기록 축적 비교가 같은 계산과 격리된 기록을 사용한다', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(800, 950));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MorningConceptScreen(
+          now: DateTime(2026, 11, 15),
+          developerOptions: true,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    Future<void> tap(String label) async {
+      final target = find.text(label).last;
+      await tester.ensureVisible(target);
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    for (final label in ['시작하기', '설정', '개발자 옵션', '첫날과 기록 축적 후 비교']) {
+      await tap(label);
+    }
+    expect(find.textContaining('까지 도착'), findsOneWidget);
+    await tap('언제부터 출발 시각을 알려주나요?');
+    expect(find.textContaining('3건 쌓이면'), findsOneWidget);
+    await tap('닫기');
+    await tap('기록 3건 이후');
+    expect(find.textContaining('08:25까지 출발 권장'), findsOneWidget);
+    await tap('이동 예상 35분 · 계산 근거');
+    expect(find.text('최근 이동 3건'), findsOneWidget);
+    for (final minutes in [30, 35, 90]) {
+      expect(find.text('$minutes분'), findsOneWidget);
+    }
+    expect(find.text('09:00 − 35분 = 08:25 출발'), findsOneWidget);
+    await tap('닫기');
+    await tap('기록 없는 첫날');
+    expect(find.textContaining('까지 출발 권장'), findsNothing);
+    expect(
+      (await SharedPreferences.getInstance()).getString('ux_trip_records_v1'),
+      isNull,
+    );
+    await tap('비교 종료');
+    expect(find.text('기록에 따른 안내 비교'), findsNothing);
+  });
+
   testWidgets('같은 경로의 기록 3건으로 출발 시각을 계산한다', (tester) async {
     await tester.binding.setSurfaceSize(const Size(800, 950));
     addTearDown(() => tester.binding.setSurfaceSize(null));

@@ -828,6 +828,7 @@ class _MorningConceptScreenState extends State<MorningConceptScreen>
   int _mockPlaceCount = 4;
   int _mockRoutineCount = 3;
 
+  bool _comparisonActive = false;
   int? _demoStage;
   bool _demoAdvancing = false;
   DateTime? _scenarioStart;
@@ -859,6 +860,7 @@ class _MorningConceptScreenState extends State<MorningConceptScreen>
     setState(() {
       _mockActive = true;
       _demoStage = guided ? 0 : null;
+      _comparisonActive = false;
       _observedOrigin = null;
       _mockTrips = [];
       _recordMonth = null;
@@ -987,6 +989,7 @@ class _MorningConceptScreenState extends State<MorningConceptScreen>
       _nextId = _originalNextId!;
       _mockActive = false;
       _demoStage = null;
+      _comparisonActive = false;
       _scenarioStart = null;
       _scenarioClock = null;
       _mockTrips = [];
@@ -1125,35 +1128,45 @@ class _MorningConceptScreenState extends State<MorningConceptScreen>
     }
   }
 
+  List<int> _tripSamples(
+    _Routine route, {
+    bool preparation = false,
+    bool useMock = true,
+  }) {
+    return [
+          for (final trip in (useMock ? _visibleTrips : _trips).reversed)
+            if (!trip.excluded &&
+                trip.origin == route.origin &&
+                trip.destination == route.destination &&
+                trip.arrival != null)
+              if (!preparation)
+                trip.arrival!.difference(trip.departure).inSeconds
+              else if (trip.wake case final wake?)
+                trip.departure.difference(wake).inSeconds,
+          if (_mockActive && useMock && !_comparisonActive)
+            for (final record in _mockRecords())
+              if (record.routine.origin == route.origin &&
+                  record.routine.destination == route.destination)
+                preparation
+                    ? record.departure.difference(record.wake).inSeconds
+                    : record.arrival.difference(record.departure).inSeconds,
+        ]
+        .where((seconds) => seconds > 0 && seconds < 24 * 60 * 60)
+        .take(5)
+        .toList();
+  }
+
   int? _typicalTripMinutes(
     _Routine route, {
     bool preparation = false,
     bool useMock = true,
   }) {
-    final durations = [
-      for (final trip in (useMock ? _visibleTrips : _trips).reversed)
-        if (!trip.excluded &&
-            trip.origin == route.origin &&
-            trip.destination == route.destination &&
-            trip.arrival != null)
-          if (!preparation)
-            trip.arrival!.difference(trip.departure).inSeconds
-          else if (trip.wake case final wake?)
-            trip.departure.difference(wake).inSeconds,
-      if (_mockActive && useMock)
-        for (final record in _mockRecords())
-          if (record.routine.origin == route.origin &&
-              record.routine.destination == route.destination)
-            preparation
-                ? record.departure.difference(record.wake).inSeconds
-                : record.arrival.difference(record.departure).inSeconds,
-    ];
-    final samples =
-        durations
-            .where((seconds) => seconds > 0 && seconds < 24 * 60 * 60)
-            .take(5)
-            .toList()
-          ..sort();
+    final durations = _tripSamples(
+      route,
+      preparation: preparation,
+      useMock: useMock,
+    );
+    final samples = [...durations]..sort();
     if (samples.length < 3) return null;
     return ((samples[(samples.length - 1) ~/ 2] +
                 samples[samples.length ~/ 2]) /
@@ -1195,6 +1208,142 @@ class _MorningConceptScreenState extends State<MorningConceptScreen>
           ),
         ],
       );
+
+  void _startComparison() {
+    _mockExample(tripScenario: true);
+    setState(() => _comparisonActive = true);
+  }
+
+  void _setComparisonHistory(bool enabled) {
+    final route = _routines.first;
+    setState(() {
+      _mockTrips = [
+        if (enabled)
+          for (final (index, minutes) in [30, 35, 90].indexed)
+            _Trip(
+              route.id,
+              route.origin,
+              route.destination,
+              route.name,
+              DateTime(
+                2026,
+                11,
+                6 - index,
+                8,
+              ).subtract(Duration(minutes: minutes)),
+              DateTime(2026, 11, 6 - index, 8),
+              wake: DateTime(2026, 11, 6 - index, 6),
+            ),
+      ];
+    });
+  }
+
+  void _showRecommendation(_Routine route, DateTime day) {
+    final samples = _tripSamples(route);
+    final estimate = _typicalTripMinutes(route);
+    final deadline = DateTime(
+      day.year,
+      day.month,
+      day.day,
+      route.deadline.hour,
+      route.deadline.minute,
+    );
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (context) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('출발 안내의 근거', style: Theme.of(context).textTheme.titleLarge),
+              const SizedBox(height: 20),
+              Text(
+                '${_placeName(route.origin)} → ${_placeName(route.destination)}',
+              ),
+              const SizedBox(height: 12),
+              Text('${_time(deadline)}까지 도착'),
+              if (samples.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                Text('최근 이동 ${samples.length}건'),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final seconds in samples)
+                      Chip(label: Text('${(seconds / 60).ceil()}분')),
+                  ],
+                ),
+              ],
+              const SizedBox(height: 16),
+              if (estimate == null)
+                const Text(
+                  '같은 경로의 완료 기록이 3건 쌓이면 출발 시각을 안내해요. 지금은 도착 마감을 알려드려요.',
+                )
+              else ...[
+                Text(
+                  '이동 예상 $estimate분',
+                  style: Theme.of(context).textTheme.headlineSmall,
+                ),
+                const SizedBox(height: 8),
+                Text('최근 최대 5건의 중앙값을 사용해요. 추천에서 제외한 기록은 계산에 포함하지 않아요.'),
+                const SizedBox(height: 16),
+                Text(
+                  '${_time(deadline)} − $estimate분 = ${_time(deadline.subtract(Duration(minutes: estimate)))} 출발',
+                ),
+              ],
+              const SizedBox(height: 20),
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('닫기'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _tripOutcome(_Trip trip) {
+    final route = _routines
+        .where((route) => route.id == trip.routineId)
+        .firstOrNull;
+    final arrival = trip.arrival;
+    final deadline = route == null
+        ? null
+        : DateTime(
+            trip.departure.year,
+            trip.departure.month,
+            trip.departure.day,
+            route.deadline.hour,
+            route.deadline.minute,
+          );
+    final slack = arrival == null || deadline == null
+        ? null
+        : deadline.difference(arrival);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (trip.wake case final wake?)
+          Text('준비 ${_duration(trip.departure.difference(wake))}'),
+        if (arrival != null)
+          Text('이동 ${_duration(arrival.difference(trip.departure))}'),
+        if (slack != null)
+          Text(
+            slack.isNegative
+                ? '현재 설정한 마감보다 ${_duration(slack.abs())} 늦게 도착'
+                : '현재 설정한 마감보다 ${_duration(slack)} 여유 있게 도착',
+            style: const TextStyle(
+              color: _Colors.forest,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+      ],
+    );
+  }
 
   Future<void> _advanceDemo() async {
     final stage = _demoStage;
@@ -1257,6 +1406,12 @@ class _MorningConceptScreenState extends State<MorningConceptScreen>
     final (active, day) = _homeRoutine(now);
     final showToday = DateUtils.isSameDay(day, now);
     final trip = _activeTrip;
+    final completedToday = _visibleTrips
+        .where(
+          (trip) =>
+              trip.arrival != null && DateUtils.isSameDay(trip.departure, now),
+        )
+        .lastOrNull;
     final travelMinutes = active == null ? null : _typicalTripMinutes(active);
     final leaveAt = active == null || travelMinutes == null
         ? null
@@ -1326,12 +1481,18 @@ class _MorningConceptScreenState extends State<MorningConceptScreen>
               child: const Text('위치 감지 다시 켜기'),
             ),
           ]),
+        if (completedToday != null)
+          _card('${_placeName(completedToday.destination)}에 도착했어요', [
+            Text('${_time(completedToday.arrival!)} 도착 · 오늘 루틴 완료'),
+            const SizedBox(height: 12),
+            _tripOutcome(completedToday),
+            TextButton(
+              onPressed: () => setState(() => _tab = 1),
+              child: const Text('오늘 기록 보기'),
+            ),
+          ]),
         if (_demoStage == 4)
-          _card('학교에 도착했어요', [
-            const Text('오늘 루틴을 완료했어요.'),
-            if (_mockTrips.lastOrNull?.arrival case final arrival?)
-              Text('${_time(arrival)} 도착'),
-          ])
+          const SizedBox.shrink()
         else if (trip != null)
           _card('이동 중 · ${_placeName(trip.destination)}', [
             Row(
@@ -1423,6 +1584,18 @@ class _MorningConceptScreenState extends State<MorningConceptScreen>
               ],
             ),
           ),
+          if (!night && _demoStage != 1)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                onPressed: () => _showRecommendation(active, day),
+                child: Text(
+                  travelMinutes == null
+                      ? '언제부터 출발 시각을 알려주나요?'
+                      : '이동 예상 $travelMinutes분 · 계산 근거',
+                ),
+              ),
+            ),
           const SizedBox(height: 16),
           if (!wakeConfirmed && _demoStage == null)
             _card('기상 시간', [
@@ -1466,12 +1639,34 @@ class _MorningConceptScreenState extends State<MorningConceptScreen>
               ),
             ]),
         ],
+        if (_comparisonActive)
+          _card('기록에 따른 안내 비교', [
+            const Text('같은 학교 · 오전 9시 도착 일정'),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              children: [
+                ChoiceChip(
+                  label: const Text('기록 없는 첫날'),
+                  selected: _mockTrips.isEmpty,
+                  onSelected: (_) => _setComparisonHistory(false),
+                ),
+                ChoiceChip(
+                  label: const Text('기록 3건 이후'),
+                  selected: _mockTrips.isNotEmpty,
+                  onSelected: (_) => _setComparisonHistory(true),
+                ),
+              ],
+            ),
+            TextButton(onPressed: _restoreOriginal, child: const Text('비교 종료')),
+          ]),
         if (_demoStage case final stage?) _demoControls(stage),
       ],
     );
   }
 
   List<_MockRecord> _mockRecords() {
+    if (_comparisonActive) return [];
     final now = _now;
     final records = <_MockRecord>[];
     for (var offset = 1; offset <= 60; offset++) {
@@ -1780,12 +1975,8 @@ class _MorningConceptScreenState extends State<MorningConceptScreen>
             Text(
               '출발 ${_time(trip.departure)} · ${trip.arrival == null ? '도착 미기록' : '도착 ${_time(trip.arrival!)}'}',
             ),
-            if (trip.wake case final wake?) ...[
-              Text('기상 ${_time(wake)}'),
-              Text('준비 ${_duration(trip.departure.difference(wake))}'),
-            ],
-            if (trip.arrival case final arrival?)
-              Text('이동 ${_duration(arrival.difference(trip.departure))}'),
+            if (trip.wake case final wake?) ...[Text('기상 ${_time(wake)}')],
+            _tripOutcome(trip),
             Wrap(
               children: [
                 TextButton(
@@ -2077,6 +2268,13 @@ class _MorningConceptScreenState extends State<MorningConceptScreen>
                     style: TextStyle(height: 1.5),
                   ),
                   const SizedBox(height: 16),
+                  FilledButton.tonal(
+                    onPressed: () {
+                      _startComparison();
+                      Navigator.pop(routeContext);
+                    },
+                    child: const Text('첫날과 기록 축적 후 비교'),
+                  ),
                   FilledButton(
                     onPressed: () {
                       _mockExample(

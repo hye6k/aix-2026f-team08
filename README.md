@@ -1,63 +1,69 @@
 # 수면과 아침 루틴
 
-목표 도착 시각에서 기상·출발·취침 시각을 계획하고, 기상 확인과 준비 루틴으로 아침 시간 관리를 돕는 Android 앱.
-현재는 **개발 환경과 초기 화면 구성 단계**이며 핵심 기능을 구현 중이다.
+DataX(08팀)의 Android 앱입니다. 학생과 직장인이 목표 도착 시각을 기준으로 취침과 아침 준비를 계획하고, 같은 경로의 이동 기록을 바탕으로 언제 출발할지 판단하도록 돕습니다.
 
-## 1. 문제 정의
+## 어떤 문제를 해결하나요?
 
-- 사용자: 아침 등교·출근 시간을 관리하려는 학생과 직장인.
-- 상황과 문제: 늦은 기상과 준비 시간 예측 실패로 지각하거나 수면 시간이 부족해진다.
-- 목표: 목표 도착 시각·준비 시간·이동 시간·설정 수면 시간을 바탕으로 계획을 세우고, 실제 기상 확인과 루틴 진행에 따라 예상 도착·지각 시간을 갱신한다.
-- 기능 범위·완료 조건·우선순위는 [5주차 계획](docs/week-05.md)과 [7주차 설계](docs/week-07.md)를 따른다.
+등교나 출근 전에 취침·기상·준비·이동 시간을 맞춰야 합니다. 탐색 설문 12건 중 6건은 최근 한 달 동안 지각했거나 지각할 뻔한 경험을, 3건은 제시간에 도착할 수 있을지 판단하기 어려운 경험을 보고했습니다. 설문은 문제를 파악하는 데 사용했습니다.
 
-## 2. 사용자 확인
+Google 시계는 취침·기상 일정과 알람을, Google 지도는 경로와 예상 이동 시간을 제공합니다. 이 앱은 **취침 안내 → 기상 확인 → 출발·도착 기록 → 다음 출발 추천**을 같은 반복 일정에 연결합니다. 시계와 지도 기능 비교는 [Google 시계 도움말](https://support.google.com/clock/answer/2840926)과 [Google 지도 길찾기 도움말](https://support.google.com/maps/answer/144339) 기준입니다.
 
-인터뷰 결과와 성공 기준의 사용자 검증 결과는 아직 이 문서에 정리되지 않았다.
-활동지의 문제 가설을 검증된 사용자 결과로 간주하지 않는다.
+## 어떤 버전을 실행하나요?
+
+| 대상 | 확인할 수 있는 기능 |
+| --- | --- |
+| [`main`](https://github.com/hye6k/aix-2026f-team08/tree/main) | 목표 시각을 기준으로 한 계획 계산, 기상 확인, 준비 루틴 진행, 예상 도착·지각 표시, 기록 저장 |
+| [공유 테스트 스냅샷 `bdd509f`](https://github.com/hye6k/aix-2026f-team08/commit/bdd509f) | 장소와 반복 일정 등록, 취침 알림과 기상 알람, 이동 기록 추가·수정, 기록 기반 출발 추천과 계산 근거 |
+
+공유 테스트 스냅샷에서는 기록이 부족하면 도착 마감을 보여줍니다. 같은 경로의 유효한 완료 기록이 3건 이상이면 최근 최대 5건의 중앙값을 이용합니다. 예시 기록이 **30·35·90분**이면, 09:00 도착 마감에서 중앙값 **35분**을 빼 **08:25 출발**을 권장합니다.
 
 ## 3. 실행 방법
 
-Flutter **3.47.8** / 포함 Dart **3.13.7** / JDK **21** / Android SDK **36**.
-SDK 설치·기기 연결·검사·빌드는 [개발 안내](docs/development.md)를 따른다.
+Flutter **3.47.8**(Dart **3.13.7** 포함), JDK **21**, Android SDK **36**이 필요합니다. 기기 또는 에뮬레이터 연결은 [개발 환경 안내](docs/development.md)를 참고하세요.
 
-```bash
+```sh
 git clone https://github.com/hye6k/aix-2026f-team08.git
 cd aix-2026f-team08/app
+flutter doctor -v
+flutter devices
 flutter pub get --enforce-lockfile
-flutter run -d <android-device-id>
+flutter run -d DEVICE_ID
 ```
 
-환경변수·API 키·서버는 필요하지 않다. 앱은 `app/`, 수업 활동지는 `docs/`에 있다.
-`memo-seed/`는 2주차 실습 자료로 앱과 별개다.
+`DEVICE_ID`는 `flutter devices`에서 확인한 Android 기기 ID로 바꿉니다. 공유 테스트 스냅샷은 저장소 루트에서 다음 순서로 실행합니다.
 
-## 4. 아키텍처
-
-```mermaid
-flowchart TB
-  UI["표현: 화면·화면 모델"] --> DOMAIN["순수 Dart 로직·저장/플랫폼 인터페이스"]
-  DATA["데이터: SQLite 저장 구현"] -.->|구현| DOMAIN
-  PLATFORM["Android 어댑터: 알람·권한·활동 신호"] -.->|구현| DOMAIN
-  DATA --> DB[("기기 내부 SQLite")]
-  PLATFORM --> OS["Android OS"]
+```sh
+git switch --detach bdd509f
+cd app
+flutter pub get --enforce-lockfile
+flutter run -d DEVICE_ID --debug --dart-define=UX_COMPARE=true
 ```
 
-실선은 사용 관계, 점선은 인터페이스 구현 관계다. DB와 Android 연동은 후속 구현 대상이다.
-알람 해제·기상 후보·사용자 기상 확인을 별도 이벤트로 처리한다.
+앱의 **설정 → 개발자 옵션 → 첫날과 기록 축적 후 비교**에서 예시 기록으로 안내 전후를 비교할 수 있습니다. **하루 흐름 시연**은 취침 안내부터 도착 기록까지 예시 이벤트를 사용합니다. 로컬 실행에는 계정이나 서비스 API 키가 필요하지 않습니다.
 
-## 5. 기술 스택과 선택 이유
+## 기술 구성
 
-- Flutter/Dart, Android 우선: 7주차에 확정한 개발 범위.
-- SQLite(`sqflite`): 설정·순서가 있는 루틴·실행 기록을 기기 내부에 저장. 스키마는 T03에서 구현한다.
-- `ChangeNotifier`/`ListenableBuilder`: 작은 MVP에 맞는 기본 상태 관리. 현재 탭 선택은 화면 내부 상태로 처리한다.
-- Kotlin: 플러그인으로 부족한 Android 연동의 확장 지점. 알람·활동 감지 방식은 실기기 실험 후 결정한다.
-- 포맷·정적 분석·위젯 테스트·디버그 APK 빌드 검사. 실제 기기 검증 상태는 [별도 기록](docs/android-validation.md)에 남긴다.
+| 영역 | 기술과 역할 |
+| --- | --- |
+| `app/lib/presentation` | Flutter 화면과 입력·상태 표시 |
+| `app/lib/domain` | Dart로 시각 계산, 기상 상태 전이, 루틴·도착 예측 규칙 구현 |
+| `app/lib/data` | 기본 구현의 SQLite 저장과 재실행 시 세션 복원 |
+| `app/android` | Kotlin·MethodChannel로 Android 권한, 알람과 알림 연동 |
 
-## 6. 팀 구성
+구현 범위는 [아키텍처 활동지](docs/week-07.md)와 [Android 연동 문서](docs/android-platform-adapter.md)를 참고하세요. `memo-seed/`는 수업의 초기 실습 자료입니다.
 
-DataX — 강동혁, 강재환, 박제헌, 오형석.
-태스크별 담당은 [5주차](docs/week-05.md), 협업 규칙은 [팀 규칙](docs/team-rules.md)과 [6주차](docs/week-06.md)를 따른다.
-AI 산출물의 채택·수정·폐기 근거는 [PROMPTS.md](PROMPTS.md)에 기록한다.
+## 검증과 남은 과제
 
-## 7. 라이선스
+- [12주차 활동지](docs/week-12.md)에 필수 기상 시각 입력, 이동 기록의 중앙값, Android 테스트 알림을 확인한 결과를 정리했습니다.
+- [공유 테스트 이슈 #44](https://github.com/hye6k/aix-2026f-team08/issues/44)에 스냅샷별 기능과 안드로이드 관찰 결과가 있습니다. `bdd509f`에서는 기록 추가·수정, 재실행 후 복원과 추천 갱신을 포함한 Flutter UX 테스트 14건 통과가 보고됐습니다.
+- 구성에 따라 잠금화면에서는 아이콘이나 요약만 표시될 수 있습니다. 반복 알람, 잠금·절전 상태에서의 동작과 GPS 자동 감지는 기기별 추가 확인이 필요합니다. [실기기 검증 기록](docs/android-validation.md) · [잠금화면 이슈 #42](https://github.com/hye6k/aix-2026f-team08/issues/42)
 
-[MIT](LICENSE).
+## 팀
+
+| 팀원 | 주요 역할 |
+| --- | --- |
+| 강동혁 | 앱 구조와 주요 기능 구현, Android 연동, 공유 테스트 브랜치 관리 |
+| 박제헌 | 설정, 루틴 등록·편집 화면 |
+| 오형석 | 테스트 시나리오, 실기기·에뮬레이터 검증, UX 피드백과 PR 리뷰 |
+
+[팀 규칙](docs/team-rules.md) · [AI 협업 기록](PROMPTS.md) · [MIT 라이선스](LICENSE)

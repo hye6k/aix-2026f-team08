@@ -6,10 +6,9 @@
 서버·회원가입·기기 간 동기화·iOS는 이번 범위에 포함하지 않는다.
 `memo-seed/`는 2주차 메모 검색 실습 자료이며 앱 서버가 아니다.
 
-현재 작업 공간에는 한국어 계획·루틴·기록 탭과 T04 설정·T05 루틴 편집 UI가 연결돼 있다.
-로컬 SQLite 저장·재조회, 입력 오류와 비동기 실패 처리를 검증했으며
-[T04·T05 UI 점검 기록](t04-t05-ui-audit.md)에 범위와 결과를 구분한다.
-계산 결과·알람·기상 감지·루틴 실행 화면의 연결은 후속 태스크다.
+`main`의 기본 구현은 계획·기상·루틴·기록 화면을 앱 세션 및 SQLite 저장과 연결한다. Android 연동 범위는 [어댑터 문서](android-platform-adapter.md), 앱 동작은 [실행 문서](app-runtime.md)에서 확인할 수 있다. T04·T05 초기 범위는 [UI 점검 기록](t04-t05-ui-audit.md)에 남아 있다.
+
+새 UI 실행 명령과 발표 후보는 [README](../README.md#3-실행-방법), 시연 조작 순서는 [발표 진행표](final-demo.md)를 참고한다.
 
 ## 공통 버전
 
@@ -62,8 +61,7 @@ flutter build apk --debug --no-pub
 ```
 
 APK: `app/build/app/outputs/flutter-apk/app-debug.apk`.
-현재 테스트는 한국어 앱 시작, 탭 이동, 작은 화면·큰 글자 레이아웃을 확인한다.
-계산·상태 전이·DB·플랫폼 기능을 추가할 때 해당 완료 조건의 테스트를 추가한다.
+자동 테스트는 시작 화면과 레이아웃, 계산·상태 전이, 저장·세션과 화면 연결을 점검한다. 기능별 자동 검사와 기기 관측 범위는 [12주차 활동지](week-12.md)와 [Android 검증 기록](android-validation.md)에 정리한다.
 GitHub Actions는 main 대상 PR·main push·수동 실행에서 같은 검사와 debug APK 빌드를 수행한다.
 CI 파일 작성과 GitHub에서의 실제 실행은 구분한다.
 
@@ -84,12 +82,12 @@ app/lib/
 
 - **상태 관리:** 기본 `ChangeNotifier` + `ListenableBuilder`를 화면 모델에 사용한다. 의존성은 생성자로 주입한다. 현재 탭 선택처럼 화면 내부에서만 쓰는 상태는 `setState`로 관리한다. 작은 MVP에 코드 생성과 별도 상태 관리 패키지를 선제 도입하지 않는다.
 - **로컬 DB:** SQLite + `sqflite`, DB 파일 경로는 `path`를 사용한다. 관계·순서·시각·실행 상태를 명시적으로 저장하고 트랜잭션과 스키마 버전을 관리하기 위한 선택이다. T03에서 실제 테이블과 마이그레이션을 정의한다.
-- **플랫폼:** 플러그인은 T02 실기기 실험 뒤 정한다. 필요하면 Kotlin/MethodChannel을 사용한다. 현재 알람·위치·화면 감지 권한은 추가하지 않았다.
+- **플랫폼:** `main`의 Android 어댑터는 Kotlin과 MethodChannel로 알람 예약·권한·활동 신호를 연동한다. 공유 테스트 브랜치의 위치 기반 기록과 알림은 [이슈 #44](https://github.com/hye6k/aix-2026f-team08/issues/44)를 참고한다.
 - **로직:** Flutter 위젯, sqflite, Android 구체 API에 의존하지 않는다. DB SQL과 OS 호출을 화면에 작성하지 않는다.
 
 참고: [Flutter 아키텍처 권고](https://docs.flutter.dev/app-architecture/recommendations), [ChangeNotifier 안내](https://docs.flutter.dev/data-and-backend/state-mgmt/simple), [sqflite](https://pub.dev/packages/sqflite).
 
-## 다음 작업과 완료 기준
+## 초기 태스크 계획과 완료 기준
 
 1. **T01 잔여:** 테스트 기기·OS를 정하고 해당 Android 기기에서 초기 화면을 실행한다. APK 빌드만으로 완료 처리하지 않는다.
 2. **T02:** [Android 검증 기록](android-validation.md)에 앱 실행 중·백그라운드·종료·강제 종료 조건별 화면 켜짐과 소리·진동 알람 결과를 기록한다. 플러그인과 지원 제약은 결과를 보고 채택한다.

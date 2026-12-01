@@ -1,7 +1,7 @@
 # 수면과 아침 루틴
 
 목표 도착 시각에서 기상·출발·취침 시각을 계획하고, 기상 확인과 준비 루틴으로 아침 시간 관리를 돕는 Android 앱.
-현재는 **개발 환경과 초기 화면 구성 단계**이며 핵심 기능을 구현 중이다.
+기본 구현은 `main`에 있다. 장소·일정·이동 기록을 중심으로 바꾼 UI와 발표용 예시 흐름은 공유 테스트 브랜치에서 확인할 수 있다.
 
 ## 1. 문제 정의
 
@@ -12,8 +12,9 @@
 
 ## 2. 사용자 확인
 
-인터뷰 결과와 성공 기준의 사용자 검증 결과는 아직 이 문서에 정리되지 않았다.
-활동지의 문제 가설을 검증된 사용자 결과로 간주하지 않는다.
+온라인 탐색 설문 12건 중 6건은 최근 한 달간 지각했거나 지각할 뻔한 경험을, 3건은 제시간에 도착할 수 있을지 판단하기 어려웠던 경험을 보고했다. 이 응답으로 전체 사용자나 앱의 효과를 추정하지 않았다.
+
+공유 테스트에서는 장소 등록, 장소·루틴 관리, 홈 출발 안내, 취침 알림의 흐름을 보완했다. 변경과 확인 범위는 [12주차 활동지](docs/week-12.md)와 [공유 테스트 이슈 #44](https://github.com/hye6k/aix-2026f-team08/issues/44)에 기록했다.
 
 ## 3. 실행 방법
 
@@ -26,6 +27,15 @@ cd aix-2026f-team08/app
 flutter pub get --enforce-lockfile
 flutter run -d <android-device-id>
 ```
+
+발표 후보인 새 UI는 [공유 테스트 브랜치의 `bdd509f`](https://github.com/hye6k/aix-2026f-team08/commit/bdd509f)를 기준으로 한다. 깨끗한 체크아웃에서 해당 커밋으로 전환한 뒤 `app`에서 다음과 같이 실행한다.
+
+```bash
+flutter pub get --enforce-lockfile
+flutter run -d <android-device-id> --debug --dart-define=UX_COMPARE=true
+```
+
+설정의 개발자 옵션에서 **첫날과 기록 축적 후 비교**를 열 수 있다. [발표 대본과 시연 진행표](docs/final-demo.md)에 예시 데이터와 조작 순서를 정리했다.
 
 환경변수·API 키·서버는 필요하지 않다. 앱은 `app/`, 수업 활동지는 `docs/`에 있다.
 `memo-seed/`는 2주차 실습 자료로 앱과 별개다.
@@ -41,15 +51,15 @@ flowchart TB
   PLATFORM --> OS["Android OS"]
 ```
 
-실선은 사용 관계, 점선은 인터페이스 구현 관계다. DB와 Android 연동은 후속 구현 대상이다.
+이 도식은 `main`의 기본 구현 기준이다. 실선은 사용 관계, 점선은 인터페이스 구현 관계다. SQLite 저장과 Android 알람·활동 신호 연동은 [실행 문서](docs/app-runtime.md)와 [Android 어댑터 문서](docs/android-platform-adapter.md)를 참고한다.
 알람 해제·기상 후보·사용자 기상 확인을 별도 이벤트로 처리한다.
 
 ## 5. 기술 스택과 선택 이유
 
 - Flutter/Dart, Android 우선: 7주차에 확정한 개발 범위.
-- SQLite(`sqflite`): 설정·순서가 있는 루틴·실행 기록을 기기 내부에 저장. 스키마는 T03에서 구현한다.
+- SQLite(`sqflite`): 설정·순서가 있는 루틴·실행 기록을 기기 내부에 저장. 스키마는 T03에서 구현했다.
 - `ChangeNotifier`/`ListenableBuilder`: 작은 MVP에 맞는 기본 상태 관리. 현재 탭 선택은 화면 내부 상태로 처리한다.
-- Kotlin: 플러그인으로 부족한 Android 연동의 확장 지점. 알람·활동 감지 방식은 실기기 실험 후 결정한다.
+- Kotlin: Android 알람 예약과 권한·활동 신호 연동에 사용한다.
 - 포맷·정적 분석·위젯 테스트·디버그 APK 빌드 검사. 실제 기기 검증 상태는 [별도 기록](docs/android-validation.md)에 남긴다.
 
 ## 6. 팀 구성

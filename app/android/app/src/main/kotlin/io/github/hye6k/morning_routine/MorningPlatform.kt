@@ -19,6 +19,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.EventChannel
@@ -105,7 +106,7 @@ internal class MorningAlarms(private val context: Context) {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(context, candidateChannel) else Notification.Builder(context)
         notifications.notify("wake-candidate", 1, builder
-            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setSmallIcon(R.drawable.ic_routine_sunrise)
             .setContentTitle("기상 여부를 확인해 주세요")
             .setContentText("화면 활동이 감지됐어요. 앱에서 확인하거나 취소해 주세요.")
             .setCategory(Notification.CATEGORY_REMINDER)
@@ -157,6 +158,16 @@ internal class MorningAlarms(private val context: Context) {
         if (permissionState().values.all { it }) return null
         return state().keys().asSequence().mapNotNull { readSlot(it) }.firstOrNull()
     }
+    fun currentSlot(id: String): AlarmSlot? = readSlot(id)
+
+    fun confirmRoutineWake(id: String, at: Long): Boolean {
+        if (!RoutineWakeAlarm.isRoutine(id) || !isRinging(id, at)) return false
+        BedtimeReminders(context).recordWakeConfirmation(at)
+        cancel(id)
+        MorningEvents.emit(context, "alarmDismissed", id)
+        return true
+    }
+
     fun isRinging(id: String, at: Long): Boolean {
         val value = state().optJSONObject(id) ?: return false
         return value.optLong("atMillis") == at && value.optString("state") == "ringing"
@@ -173,11 +184,38 @@ internal class MorningAlarms(private val context: Context) {
         }
         val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java).setData(Uri.Builder().scheme("morning-routine").authority("open").appendPath(id).build()), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(context, channel) else Notification.Builder(context)
-        builder.setSmallIcon(android.R.drawable.ic_lock_idle_alarm).setContentTitle("기상 알람")
-            .setContentText("기상 확인은 앱에서 별도로 진행해 주세요.").setCategory(Notification.CATEGORY_ALARM)
+        val routineWake = RoutineWakeAlarm.owns(id)
+        builder.setSmallIcon(R.drawable.ic_routine_sunrise)
+            .setContentTitle(if (id == RoutineWakeAlarm.PREVIEW_ID) "기상 알람 테스트" else "기상 알람")
+            .setContentText(if (routineWake) "일어났다면 기상을 확인해 주세요." else "기상 확인은 앱에서 별도로 진행해 주세요.").setCategory(Notification.CATEGORY_ALARM)
             .setContentIntent(open).setOngoing(true)
-            .addAction(Notification.Action.Builder(null, "알람 해제", token(id, "dismiss", at)).build())
-            .addAction(Notification.Action.Builder(null, "5분 뒤 다시 울림", token(id, "snooze", at)).build())
+        val dismiss = if (RoutineWakeAlarm.isRoutine(id)) {
+            PendingIntent.getActivity(context, 0, Intent(context, WakeAlarmActivity::class.java)
+                .setData(Uri.parse("morning-routine://confirm-wake/$id/$at"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .putExtra("alarmId", id).putExtra("atMillis", at).putExtra("confirmWake", true),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        } else token(id, "dismiss", at)
+        builder.addAction(Notification.Action.Builder(null, if (routineWake) "기상 확인" else "알람 해제", dismiss).build())
+        if (routineWake) {
+            val screen = PendingIntent.getActivity(
+                context, 0,
+                Intent(context, WakeAlarmActivity::class.java)
+                    .setData(Uri.Builder().scheme("morning-routine").authority("wake-screen")
+                        .appendPath(id).appendPath(at.toString()).build())
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    .putExtra("alarmId", id)
+                    .putExtra("atMillis", at),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.setVisibility(Notification.VISIBILITY_PUBLIC).setContentIntent(screen)
+            if (Build.VERSION.SDK_INT < 34 || notifications.canUseFullScreenIntent()) {
+                builder.setFullScreenIntent(screen, true)
+            }
+        }
+        if (!routineWake) {
+            builder.addAction(Notification.Action.Builder(null, "5분 뒤 다시 울림", token(id, "snooze", at)).build())
+        }
         if (Build.VERSION.SDK_INT < 26) {
             @Suppress("DEPRECATION")
             builder.setPriority(Notification.PRIORITY_MAX).setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)).setVibrate(longArrayOf(0, 1000, 500, 1000))
@@ -197,8 +235,19 @@ class MorningAlarmReceiver : BroadcastReceiver() {
         try {
             if (intent.action != "fire" && !alarms.isRinging(id, intent.getLongExtra("atMillis", 0))) return
             when (intent.action) {
-                "fire" -> alarms.fire(id, intent.getLongExtra("atMillis", 0))
-                "dismiss" -> { alarms.cancel(id); MorningEvents.emit(context, "alarmDismissed", id) }
+                "fire" -> {
+                    val at = intent.getLongExtra("atMillis", 0)
+                    alarms.fire(id, at)
+                    if (RoutineWakeAlarm.isRoutine(id)) RoutineWakeAlarm(context).afterFire(id, at)
+                }
+                "dismiss" -> {
+                    if (RoutineWakeAlarm.isRoutine(id)) {
+                        alarms.confirmRoutineWake(id, intent.getLongExtra("atMillis", 0))
+                    } else {
+                        alarms.cancel(id)
+                        MorningEvents.emit(context, "alarmDismissed", id)
+                    }
+                }
                 "snooze" -> {
                     val at = System.currentTimeMillis() + 5 * 60_000L
                     attemptedAt = at
@@ -229,6 +278,88 @@ internal class MorningPlatform(private val activity: Activity, messenger: Binary
     }
     override fun onListen(arguments: Any?, sink: EventChannel.EventSink) { MorningEvents.sink = sink }
     override fun onCancel(arguments: Any?) { MorningEvents.sink = null }
+    private val summaryId = 4821
+    private val summaryLaunch = "open_routine_summary"
+    private var lastSummary: Triple<String, String, Long>? = null
+
+    private fun showRoutineSummary(title: String, body: String, expiresAt: Long) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return
+        if (!manager.areNotificationsEnabled()) return
+        val remaining = expiresAt - System.currentTimeMillis()
+        if (remaining <= 0) {
+            manager.cancel(summaryId)
+            lastSummary = null
+            return
+        }
+        val channelId = "routine_summary"
+        val builder = if (Build.VERSION.SDK_INT >= 26) {
+            manager.createNotificationChannel(
+                NotificationChannel(channelId, "아침 루틴 요약", NotificationManager.IMPORTANCE_LOW)
+            )
+            if (manager.getNotificationChannel(channelId).importance == NotificationManager.IMPORTANCE_NONE) return
+            Notification.Builder(context, channelId).setTimeoutAfter(remaining)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(context).setPriority(Notification.PRIORITY_LOW)
+        }
+        val summary = Triple(title, body, expiresAt)
+        if (lastSummary == summary && manager.activeNotifications.any { it.id == summaryId }) return
+        val launch = Intent(context, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            .putExtra(summaryLaunch, true)
+        val pending = PendingIntent.getActivity(
+            context, summaryId, launch, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        manager.notify(
+            summaryId,
+            builder.setSmallIcon(R.drawable.ic_routine_sunrise)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setStyle(Notification.BigTextStyle().bigText(body))
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setOnlyAlertOnce(true)
+                .setShowWhen(false)
+                .setContentIntent(pending)
+                .build()
+        )
+        lastSummary = summary
+    }
+
+    private fun bedtimePreview(delayed: Boolean): String {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            activity.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 208)
+            return "permission_required"
+        }
+        if (!delayed) return showBedtimePreview(context)
+        val notifications = context.getSystemService(NotificationManager::class.java)
+        if (!notifications.areNotificationsEnabled() ||
+            (Build.VERSION.SDK_INT >= 26 &&
+                notifications.getNotificationChannel("bedtime_preview")?.importance == NotificationManager.IMPORTANCE_NONE)
+        ) return "blocked"
+
+        val alarms = context.getSystemService(AlarmManager::class.java)
+        val pending = PendingIntent.getBroadcast(
+            context, 4824, Intent(context, BedtimePreviewReceiver::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val at = SystemClock.elapsedRealtime() + 10_000
+        if (Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms()) {
+            try {
+                alarms.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pending)
+                return "scheduled"
+            } catch (_: SecurityException) {
+                // Use an inexact alarm if exact access changed during scheduling.
+            }
+        }
+        alarms.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pending)
+        return "scheduled_inexact"
+    }
+
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         try {
             when (call.method) {
@@ -240,6 +371,104 @@ internal class MorningPlatform(private val activity: Activity, messenger: Binary
                 "requestNotificationPermission" -> {
                     if (Build.VERSION.SDK_INT >= 33) activity.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 208)
                     result.success(null)
+                }
+                "takeWakeConfirmationTime" -> {
+                    val wakeAt = requireNotNull(call.argument<Number>("wakeAt")).toLong()
+                    result.success(BedtimeReminders(context).confirmationTime(wakeAt))
+                }
+                "pendingDepartureConfirmations" -> result.success(DepartureReminder(context).pendingDepartures())
+                "acknowledgeDepartureConfirmations" -> {
+                    DepartureReminder(context).acknowledgeDepartures(
+                        requireNotNull(call.arguments as? List<*>).map { (it as Number).toLong() }
+                    )
+                    result.success(null)
+                }
+                "configureDepartureReminder" -> {
+                    DepartureReminder(context).configure(requireNotNull(call.arguments as? String))
+                    result.success(null)
+                }
+                "cancelDepartureVerification" -> {
+                    DepartureReminder(context, isTest = true).cancelVerification()
+                    result.success(null)
+                }
+                "scheduleDeparturePreview", "scheduleDepartureVerification" -> {
+                    if (Build.VERSION.SDK_INT >= 33 &&
+                        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        activity.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 208)
+                        result.success("permission_required")
+                    } else {
+                        result.success(
+                            if (call.method == "scheduleDepartureVerification")
+                                DepartureReminder(context, isTest = true).scheduleVerification()
+                            else DepartureReminder(context).preview()
+                        )
+                    }
+                }
+                "configureRoutineWakeAlarm" -> {
+                    val status = RoutineWakeAlarm(context).configure(requireNotNull(call.arguments as? String))
+                    result.success(status)
+                }
+                "openWakeScreenPermission" -> {
+                    if (Build.VERSION.SDK_INT >= 34 &&
+                        !context.getSystemService(NotificationManager::class.java).canUseFullScreenIntent()
+                    ) {
+                        activity.startActivity(Intent(
+                            Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
+                            Uri.parse("package:${context.packageName}")
+                        ))
+                        result.success("opened")
+                    } else result.success("allowed")
+                }
+                "scheduleRoutineWakePreview" -> {
+                    val permissions = alarms.permissionState()
+                    when {
+                        permissions["notifications"] != true -> {
+                            if (Build.VERSION.SDK_INT >= 33 &&
+                                context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                            ) activity.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 208)
+                            result.success("permission_required")
+                        }
+                        permissions["exactAlarm"] != true -> {
+                            if (Build.VERSION.SDK_INT >= 31) activity.startActivity(
+                                Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}"))
+                            )
+                            result.success("exact_required")
+                        }
+                        else -> {
+                            alarms.schedule(RoutineWakeAlarm.PREVIEW_ID, System.currentTimeMillis() + 10_000)
+                            result.success("scheduled")
+                        }
+                    }
+                }
+                "simulateBedtimeSleep" -> {
+                    val reminders = BedtimeReminders(context)
+                    result.success(reminders.recordSleep(reminders.activeWakeAt()))
+                }
+                "configureBedtimeReminders" -> {
+                    BedtimeReminders(context).configure(requireNotNull(call.arguments as? String))
+                    result.success(null)
+                }
+                "showBedtimePreview" -> result.success(bedtimePreview(delayed = false))
+                "scheduleBedtimePreview" -> result.success(bedtimePreview(delayed = true))
+                "showRoutineSummary" -> {
+                    showRoutineSummary(
+                        requireNotNull(call.argument<String>("title")),
+                        requireNotNull(call.argument<String>("body")),
+                        requireNotNull(call.argument<Number>("expiresAt")).toLong()
+                    )
+                    result.success(null)
+                }
+                "clearRoutineSummary" -> {
+                    context.getSystemService(NotificationManager::class.java).cancel(summaryId)
+                    lastSummary = null
+                    result.success(null)
+                }
+                "takeRoutineSummaryLaunch" -> {
+                    val intent = activity.intent
+                    val opened = intent?.getBooleanExtra(summaryLaunch, false) == true
+                    if (opened) intent?.removeExtra(summaryLaunch)
+                    result.success(opened)
                 }
                 "schedule" -> {
                     val id = requireNotNull(call.argument<String>("id"))
@@ -297,5 +526,60 @@ internal class MorningPlatform(private val activity: Activity, messenger: Binary
         MorningEvents.issueListener = null
         methods.setMethodCallHandler(null); events.setStreamHandler(null)
         MorningEvents.sink = null; context.unregisterReceiver(receiver)
+    }
+}
+
+private const val BEDTIME_PREVIEW_ID = 4822
+private const val CONFIRM_BEDTIME_PREVIEW = "io.github.hye6k.morning_routine.CONFIRM_BEDTIME_PREVIEW"
+
+private fun showBedtimePreview(context: Context): String {
+    val manager = context.getSystemService(NotificationManager::class.java)
+    if (Build.VERSION.SDK_INT >= 33 &&
+        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+    ) {
+        return "permission_required"
+    }
+    if (!manager.areNotificationsEnabled()) return "blocked"
+
+    val channelId = "bedtime_preview"
+    val builder = if (Build.VERSION.SDK_INT >= 26) {
+        manager.createNotificationChannel(
+            NotificationChannel(channelId, "취침 알림 테스트", NotificationManager.IMPORTANCE_HIGH)
+        )
+        if (manager.getNotificationChannel(channelId).importance == NotificationManager.IMPORTANCE_NONE) return "blocked"
+        Notification.Builder(context, channelId)
+    } else {
+        @Suppress("DEPRECATION")
+        Notification.Builder(context)
+            .setPriority(Notification.PRIORITY_HIGH)
+            .setDefaults(Notification.DEFAULT_SOUND)
+    }
+    val launch = Intent(context, MainActivity::class.java)
+        .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        .putExtra("open_routine_summary", true)
+    val pending = PendingIntent.getActivity(
+        context, BEDTIME_PREVIEW_ID, launch, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+    val now = System.currentTimeMillis()
+    manager.cancel(BEDTIME_PREVIEW_ID)
+    manager.notify(
+        BEDTIME_PREVIEW_ID,
+        builder.setSmallIcon(R.drawable.ic_routine_notification)
+            .setBedtimeCard(context, now, now + 15 * BEDTIME_MINUTE, now + 495 * BEDTIME_MINUTE)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setShowWhen(false)
+            .setContentIntent(pending)
+            .build()
+    )
+    return "posted"
+}
+
+class BedtimePreviewReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == CONFIRM_BEDTIME_PREVIEW) {
+            context.getSystemService(NotificationManager::class.java).cancel(BEDTIME_PREVIEW_ID)
+        } else {
+            showBedtimePreview(context)
+        }
     }
 }

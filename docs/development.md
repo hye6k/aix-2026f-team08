@@ -8,7 +8,7 @@
 
 `main`의 기본 구현은 계획·기상·루틴·기록 화면을 앱 세션 및 SQLite 저장과 연결한다. Android 연동 범위는 [어댑터 문서](android-platform-adapter.md), 앱 동작은 [실행 문서](app-runtime.md)에서 확인할 수 있다. T04·T05 초기 범위는 [UI 점검 기록](t04-t05-ui-audit.md)에 남아 있다.
 
-새 UI 실행 명령과 발표 후보는 [README](../README.md#3-실행-방법), 시연 조작 순서는 [발표 진행표](final-demo.md)를 참고한다.
+새 UI 실행 명령은 [README](../README.md#3-실행-방법)를 참고한다.
 
 ## 공통 버전
 

@@ -35,7 +35,7 @@ flutter pub get --enforce-lockfile
 flutter run -d <android-device-id> --debug --dart-define=UX_COMPARE=true
 ```
 
-설정의 개발자 옵션에서 **첫날과 기록 축적 후 비교**를 열 수 있다. [발표 대본과 시연 진행표](docs/final-demo.md)에 예시 데이터와 조작 순서를 정리했다.
+설정의 개발자 옵션에서 **첫날과 기록 축적 후 비교**를 열 수 있다. 기록이 없는 상태와 3건이 쌓인 상태의 안내를 비교할 수 있다.
 
 환경변수·API 키·서버는 필요하지 않다. 앱은 `app/`, 수업 활동지는 `docs/`에 있다.
 `memo-seed/`는 2주차 실습 자료로 앱과 별개다.
